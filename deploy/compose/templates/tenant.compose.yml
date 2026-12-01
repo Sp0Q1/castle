@@ -139,7 +139,7 @@ services:
     cap_drop: [ALL]
 
   postgres:
-    image: docker.io/library/postgres:18-alpine
+    image: docker.io/library/postgres:19-alpine
     container_name: postgres-__CODENAME__
     restart: always
     networks: [tenant]
