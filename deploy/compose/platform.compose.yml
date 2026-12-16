@@ -91,9 +91,9 @@ services:
       #
       # The sign-in host's name, which the sso vhost serves.
       SSO_HOST: ${KC_HOST:?set KC_HOST in .env}
-      # What the sso vhost serves to the world (realms with this prefix), and
-      # the addresses from which the rest of Keycloak may be asked: this
-      # server's own. See caddy/sites/sso.caddy.
+      # What the sso vhost serves to the world (signing in at realms with this
+      # prefix), and the addresses from which the rest of Keycloak may be
+      # asked: this server's own. See caddy/sites/sso.caddy.
       SSO_REALM_PREFIX: ${KC_REALM_PREFIX:-castle-}
       SSO_ADMIN_FROM: ${KC_ADMIN_FROM:-private_ranges}
       # The address of the ACME account that the sign-in host's certificate is
