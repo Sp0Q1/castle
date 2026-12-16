@@ -51,7 +51,10 @@ and the exit status is non-zero.
 follows the `main` branch. `upgrade` resolves it to a digest once, so every
 tenant gets the same build, and prints the first twelve characters of the
 digest it moved each tenant to. Compare that with the build you meant to
-deploy. Setting `CASTLE_IMAGE` to a digest pins that build, for a rollback.
+deploy: for a tag it is the digest that `podman images --digests` lists, which
+is also the one a registry shows for the tag. Setting `CASTLE_IMAGE` to a
+digest pins that build, for a rollback, and that digest is used as it is
+written.
 
 The templates and the image are made for each other. When `git pull` brings
 new templates, deploy the image built from the same commit, not an older pin:
