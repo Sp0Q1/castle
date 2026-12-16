@@ -31,8 +31,7 @@ jobs:
     # default — is loosely typed and accepts INT4/INT8 interchangeably, so a
     # BIGINT-vs-i32 entity mismatch passes there and fails on Postgres. Testing
     # on the engine we deploy on catches that class here.
-    # Pin to the same major the deployment runs: the compose pins use postgres:18 —
-    # keep this in lockstep with those pins.
+    # The same major as the deployment's two pins: a step below compares them.
     services:
       postgres:
         image: postgres:18-alpine
@@ -50,31 +49,34 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Dependabot's docker ecosystem does not parse a workflow `services:` block,
-      # so the Postgres pin above can silently drift from the deployment's — and a
-      # pg-major migration that lands in the compose pins only would leave CI testing the
-      # OLD major, defeating the "test on the engine we deploy" guarantee. Compare
-      # the CI service major against the compose pin and fail loudly if they diverge.
-      - name: Guard Postgres major against the deployment pin
+      # The Postgres major is written in three places: the service above, which
+      # the tests run on, the tenant template, which is castle's own database,
+      # and the platform, which is Keycloak's. Nothing moves the first with the
+      # others, and a major is moved by hand (.github/dependabot.yml), so the
+      # three are compared here: tests on another major than a tenant runs on
+      # prove less than they seem to.
+      - name: The three Postgres pins name one major
         run: |
           set -euo pipefail
           pg_major() {
             grep -iE '^[[:space:]]*image:.*postgres:[0-9]+' "$1" \
               | head -n1 | grep -oiE 'postgres:[0-9]+' | grep -oE '[0-9]+'
           }
-          ci_major=$(pg_major .github/workflows/ci.yml || true)
-          deploy_major=$(pg_major deploy/compose/platform.compose.yml || true)
-          echo "CI service Postgres major:           ${ci_major:-<none>}"
-          echo "Deployment (compose) Postgres major: ${deploy_major:-<none>}"
-          if [ -z "$ci_major" ] || [ -z "$deploy_major" ]; then
-            echo "::error::could not read a Postgres major from ci.yml or deploy/compose/platform.compose.yml"
+          majors=""
+          for file in .github/workflows/ci.yml deploy/compose/templates/tenant.compose.yml deploy/compose/platform.compose.yml; do
+            major=$(pg_major "$file" || true)
+            echo "Postgres ${major:-<none>} in $file"
+            if [ -z "$major" ]; then
+              echo "::error::no Postgres image with a major in $file"
+              exit 1
+            fi
+            majors="$majors$major "
+          done
+          if [ "$(printf '%s' "$majors" | tr ' ' '\n' | sort -u | grep -c .)" -ne 1 ]; then
+            echo "::error::the Postgres pins do not name one major (${majors% }): move the CI service, the tenant template and the platform together"
             exit 1
           fi
-          if [ "$ci_major" != "$deploy_major" ]; then
-            echo "::error::CI Postgres major ($ci_major) != deployment pin ($deploy_major) in deploy/compose/platform.compose.yml — bump the postgres service in this file (or the compose pin) so CI tests the major we deploy."
-            exit 1
-          fi
-          echo "OK: CI and deployment agree on Postgres major $ci_major."
+          echo "OK: Postgres ${majors%% *} in all three."
 
       # oauth2-proxy must let nothing past it without a session. An exempted path
       # is how an unauthenticated request reaches castle at all, and it answers
