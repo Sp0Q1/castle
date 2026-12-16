@@ -18,6 +18,7 @@ import json
 import os
 import pathlib
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -649,15 +650,28 @@ class Gathering(unittest.TestCase):
     def test_past_its_time_a_run_asks_no_more_and_says_how_much_it_left(self):
         self.tenant("cedar")
         self.pool("amber", "birch", "cedar")
+        # The first answer takes as long as the run is given, so the run is past its time once it has it.
         (self.engine / "slow" / "amber").write_text("2\n")
-        code, said, beside = self.status(STATUS_SECONDS="1")
+        code, said, beside = self.status(STATUS_SECONDS="2")
         self.assertEqual(code, 0)
         amber, birch, cedar = said["instances"]
-        self.assertEqual(plain(amber["summary"]), by_jq(SMALL))
-        self.assertEqual((cedar["summary"], amber["certificate_ends"], birch["certificate_ends"], cedar["certificate_ends"]), (None,) * 4)
-        self.assertIsNone(said["sign_in_certificate_ends"])
+        in_the_order_asked = [
+            amber["summary"],
+            amber["certificate_ends"],
+            birch["certificate_ends"],
+            cedar["summary"],
+            cedar["certificate_ends"],
+            said["sign_in_certificate_ends"],
+        ]
+        told = re.search(r"ran out of its 2 seconds: (\d+) summaries and certificates were not asked for", beside)
+        self.assertIsNotNone(told, beside)
+        left = int(told[1])
+        # Five, as a rule. Six when the time was over before the first question: bash counts SECONDS by the
+        # ticks of the clock, and a machine can stand still. Which of the two is not for a test to depend on.
+        self.assertIn(left, (5, 6))
+        self.assertEqual([plain(answer) for answer in in_the_order_asked[:-left]], [by_jq(SMALL)] * (6 - left))
+        self.assertEqual(in_the_order_asked[-left:], [None] * left)
         self.assertEqual([one["health"] for one in said["instances"]], ["healthy"] * 3)
-        self.assertIn("ran out of its 1 seconds: 5 summaries and certificates were not asked for", beside)
         for never in ("soon", "1e3", "a[$(touch " + str(self.here / "ran") + ")]"):
             self.assertNotEqual(self.status(STATUS_SECONDS=never)[0], 0)
         self.assertFalse((self.here / "ran").exists())
