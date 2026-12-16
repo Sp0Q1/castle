@@ -650,14 +650,16 @@ class Gathering(unittest.TestCase):
         self.tenant("cedar")
         self.pool("amber", "birch", "cedar")
         (self.engine / "slow" / "amber").write_text("2\n")
-        code, said, beside = self.status(STATUS_SECONDS="1")
+        # Two seconds, not one: bash counts SECONDS by the ticks of the clock, so a run that is given one
+        # second can be past it a moment after it began, before it has asked for the first summary.
+        code, said, beside = self.status(STATUS_SECONDS="2")
         self.assertEqual(code, 0)
         amber, birch, cedar = said["instances"]
         self.assertEqual(plain(amber["summary"]), by_jq(SMALL))
         self.assertEqual((cedar["summary"], amber["certificate_ends"], birch["certificate_ends"], cedar["certificate_ends"]), (None,) * 4)
         self.assertIsNone(said["sign_in_certificate_ends"])
         self.assertEqual([one["health"] for one in said["instances"]], ["healthy"] * 3)
-        self.assertIn("ran out of its 1 seconds: 5 summaries and certificates were not asked for", beside)
+        self.assertIn("ran out of its 2 seconds: 5 summaries and certificates were not asked for", beside)
         for never in ("soon", "1e3", "a[$(touch " + str(self.here / "ran") + ")]"):
             self.assertNotEqual(self.status(STATUS_SECONDS=never)[0], 0)
         self.assertFalse((self.here / "ran").exists())
