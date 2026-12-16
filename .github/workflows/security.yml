@@ -1,6 +1,6 @@
 name: Security
 
-# Vulnerability, secret and misconfiguration scanning.
+# Secret, code and image scanning.
 #
 # Two rules of thumb encoded below:
 #   * anything with a *verifiable* answer (a leaked live credential, a known
@@ -9,8 +9,15 @@ name: Security
 #     reports to the Security tab but does not block, because this repo
 #     deliberately diverges from some defaults and a noisy gate gets ignored.
 #
-# The weekly schedule matters as much as the push trigger: a new CVE lands
-# against unchanged code, and nothing else would notice.
+# What a scan says depends on the code and on what is known that day: rules
+# and vulnerability lists grow while the code stands still. So there are two
+# questions, asked in two places:
+#   * of a pull request: what does this change bring? Semgrep holds its
+#     findings against the commit the change starts from, and the audits of
+#     the lock files (audit-cargo.yml, audit-npm.yml) run only for a change
+#     that touches what they read;
+#   * of main, at every push and once a week: what is known today about what
+#     is there? A run on main that fails opens an issue (alarm.yml).
 
 on:
   push:
@@ -19,6 +26,11 @@ on:
   schedule:
     - cron: "17 4 * * 1"
   workflow_dispatch:
+    inputs:
+      drill:
+        description: "Alarm drill: one job fails on purpose, to see the issue arrive"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -60,6 +72,10 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history: on a pull request the scan is held against the
+          # commit the change starts from.
+          fetch-depth: 0
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -74,8 +90,15 @@ jobs:
       # the text pass is what a human reads in the log. `--sarif --output`
       # suppresses console findings entirely, so without this a failure shows a
       # count and nothing else. The rule cache makes the second pass cheap.
+      #
+      # On a pull request the pass that fails the job reports what the change
+      # brings: its findings without those of the commit the change starts
+      # from (--baseline-commit). A rule that is new today and matches code the
+      # change does not touch is for main's own runs to report.
       - name: Scan
         id: scan
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -o pipefail
           args=(
@@ -91,8 +114,10 @@ jobs:
             --exclude target
             --exclude src/models/_entities
           )
+          gate=("${args[@]}" --error)
+          if [ -n "$BASE" ]; then gate+=(--baseline-commit "$BASE"); fi
           semgrep scan "${args[@]}" --sarif --output semgrep.sarif
-          semgrep scan "${args[@]}" --error | tee semgrep.txt
+          semgrep scan "${gate[@]}" | tee semgrep.txt
 
       - name: Report findings in the job summary
         if: failure() && steps.scan.outcome == 'failure'
@@ -110,38 +135,6 @@ jobs:
         with:
           sarif_file: semgrep.sarif
           category: semgrep
-
-  rust-deps:
-    name: Dependencies (cargo audit)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
-      # Prebuilt binary — `cargo install cargo-audit` would rebuild it every run.
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
-        with:
-          tool: cargo-audit
-      - name: Audit against the RustSec advisory DB
-        run: cargo audit --deny warnings
-
-  npm-deps:
-    name: Dependencies (npm audit)
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
-      # `high` rather than `moderate`: the frontend tree carries a long tail of
-      # low/moderate advisories in build-only packages that cannot reach a user.
-      # Review those from the Dependabot alerts, not from a red build.
-      - run: npm audit --audit-level=high
 
   containers:
     name: Image and manifest scan (Trivy)
@@ -321,3 +314,14 @@ jobs:
             echo "::endgroup::"
             printf -- '- %s  (HIGH: %s, CRITICAL: %s)\n' "$img" "${high:-0}" "${crit:-0}" >> "$GITHUB_STEP_SUMMARY"
           done < images.txt
+
+  # The test button of alarm.yml. Run this workflow by hand on main with
+  # "drill" ticked: this job fails, the run fails, and the issue is opened.
+  drill:
+    name: Alarm drill
+    if: github.event_name == 'workflow_dispatch' && inputs.drill
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "This job fails on purpose: a drill of alarm.yml."
+          exit 1
