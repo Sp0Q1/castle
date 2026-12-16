@@ -427,7 +427,10 @@ case "$1 $2" in
     [[ -e "$E/containers/$4" ]] || exit 125
     case "$3" in
       *State.Status*) cat "$E/containers/$4" ;;
-      *ImageName*)    echo "registry.example.test/castle@sha256:95bf92f77c9e$(printf '0%.0s' {1..52})" ;;
+      *ImageName*)
+        if [[ -e "$E/tagged/$4" ]]; then echo "registry.example.test/castle:main"
+        else echo "registry.example.test/castle@sha256:95bf92f77c9e$(printf '0%.0s' {1..52})"; fi ;;
+      *ImageDigest*)  [[ -e "$E/tagged/$4" ]] && echo "sha256:$(cat "$E/tagged/$4")" ;;
     esac ;;
   "ps -a")
     service="${8##*=}"
@@ -485,7 +488,7 @@ class Gathering(unittest.TestCase):
             f"BASE_DOMAIN={BASE}\nKC_HOST={SIGN_IN}\nKC_PUBLIC_URL=https://{SIGN_IN}\nCASTLE_IMAGE=registry.example.test/castle:main\n"
         )
         self.engine = self.here / "engine"
-        for part in ("bin", "backups", "engine/containers", "engine/services", "engine/summary", "engine/slow", "engine/tls"):
+        for part in ("bin", "backups", "engine/containers", "engine/services", "engine/summary", "engine/slow", "engine/tagged", "engine/tls"):
             (self.here / part).mkdir(parents=True)
         for name, script in (("podman", ENGINE), ("systemctl", SYSTEMCTL), ("df", DF), ("openssl", OPENSSL.replace("{openssl}", shutil.which("openssl")))):
             (self.here / "bin" / name).write_text(script)
@@ -547,6 +550,12 @@ class Gathering(unittest.TestCase):
         self.assertEqual((said["host"]["disk_used_percent"], said["host"]["failed_units"]), (41, 0))
         self.assertEqual((said["host"]["renewal_timer"], said["host"]["backup_timer"]), (True, True))
 
+
+    def test_a_tenant_made_from_a_tag_is_named_by_the_digest_its_image_was_listed_by(self):
+        (self.engine / "tagged" / "castle-amber").write_text("4526" + "7ed8e8fa" + "0" * 52 + "\n")
+        code, said, beside = self.status()
+        self.assertEqual((code, beside), (0, ""))
+        self.assertEqual(said["instances"][0]["image"], "45267ed8e8fa")
     def test_by_a_link_or_found_on_the_path_it_is_the_same_server(self):
         elsewhere = tempfile.TemporaryDirectory()
         self.addCleanup(elsewhere.cleanup)
