@@ -383,8 +383,22 @@ render_instance(){ # <codename> <template> [<image>]  (image defaults to $CASTLE
 # when the image does, so a moved tag is redeployed: podman-compose then
 # recreates the tenant's project, proxy and database included, and the data
 # volumes stay.
+#
+# Which digest names a build: the one it is given by, or, for a tag, the one
+# the engine lists for that tag (`podman images --digests`), which is also
+# what the registry shows for it. An image that was pulled through an index
+# has a second digest, its own, and an image's list of digests holds both in
+# an order that means nothing.
 resolve_digest(){ # <image-ref>  ->  <repo>@sha256:...
-  $ENGINE image inspect --format '{{if .RepoDigests}}{{index .RepoDigests 0}}{{end}}' "$1" 2>/dev/null
+  local ref="$1" listed
+  if [[ "$ref" == *@sha256:* ]]; then
+    timeout 20 "$ENGINE" image inspect "$ref" >/dev/null 2>&1 && echo "$ref"
+    return 0
+  fi
+  [[ "${ref##*/}" == *:* ]] || ref+=":latest"
+  listed="$(timeout 20 "$ENGINE" images --digests --format '{{.Repository}}@{{.Digest}}' "$ref" 2>/dev/null | head -n 1)" || true
+  [[ "$listed" =~ @sha256:[0-9a-f]{64}$ ]] && echo "$listed"
+  return 0
 }
 
 # The reference a container is actually running, so `upgrade` reports whether
@@ -667,10 +681,14 @@ platform_state(){ # <service>
   worst_of "${states[@]}"
 }
 # The twelve characters `upgrade` prints for the image a container runs, also
-# for a tenant that was promoted from a tag and has not been upgraded since.
+# for a tenant that was promoted from a tag and has not been upgraded since:
+# podman keeps the digest a container's image was listed by when it was made.
+# docker does not, and there it is the first digest the image is known by.
 image_of(){ # <container>
   local ref
   ref="$(timeout 20 "$ENGINE" inspect --format '{{.ImageName}}' "$1" 2>/dev/null)"
+  [[ "$ref" == *@sha256:* ]] \
+    || ref="@$(timeout 20 "$ENGINE" inspect --format '{{.ImageDigest}}' "$1" 2>/dev/null)"
   [[ "$ref" == *@sha256:* ]] \
     || ref="$(timeout 20 "$ENGINE" image inspect --format '{{if .RepoDigests}}{{index .RepoDigests 0}}{{end}}' \
               "$(timeout 20 "$ENGINE" inspect --format '{{.Image}}' "$1" 2>/dev/null)" 2>/dev/null)"
