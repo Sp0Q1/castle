@@ -9,10 +9,11 @@
 	auto_https disable_redirects
 	email {$SSO_ACME_EMAIL}
 
-	# No-SNI / unknown-SNI probes (someone scanning the raw IP on :443, or sending
-	# an SNI that matches no vhost) must NOT be handed a pool or IdP hostname's
-	# certificate — that would confirm the box and leak a codename. Point the
-	# default at a neutral internal-CA cert that names nothing real.
+	# Someone who scans the address on :443 without a name must NOT be handed a
+	# pool or IdP hostname's certificate: that would confirm the box and leak a
+	# codename. The default is a neutral internal-CA cert that names nothing
+	# real. A name that matches no vhost is given no certificate at all: the
+	# handshake ends there.
 	default_sni sink.castle.invalid
 
 	# HTTP/1.1 and HTTP/2 only. HTTP/3 would need UDP 443, which is not
@@ -31,10 +32,9 @@
 	}
 }
 
-# Neutral catch-all. Anything that doesn't match a configured vhost — no SNI,
-# an unknown SNI, a direct-IP hit — terminates here with an internal self-signed
-# cert (naming nothing real) and a blank 404, so the box looks generic and leaks
-# no hostname from the pool.
+# The neutral name. A visitor by address, without a name, is given this
+# internal certificate (naming nothing real) and an empty answer, so the box
+# looks generic and leaks no hostname from the pool.
 sink.castle.invalid {
 	tls internal
 	respond 404
