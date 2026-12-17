@@ -422,7 +422,12 @@ E="$(dirname "$0")/../engine"
 readlink /proc/self/fd/0 >> "$E/input" 2>/dev/null
 [[ -e "$E/down" ]] && { echo "Error: the engine does not answer" >&2; exit 125; }
 case "$1 $2" in
-  "container exists") [[ -e "$E/containers/$3" ]] ;;
+  "container exists")
+    [[ -e "$E/silent/containers" ]] && { echo "Error: the engine does not say what runs" >&2; exit 125; }
+    [[ -e "$E/containers/$3" ]] ;;
+  "volume ls")
+    [[ -e "$E/silent/volumes" ]] && { echo "Error: the engine does not list its volumes" >&2; exit 125; }
+    cat "$E/volumes" 2>/dev/null; exit 0 ;;
   "inspect --format")
     [[ -e "$E/containers/$4" ]] || exit 125
     case "$3" in
@@ -485,7 +490,7 @@ class Gathering(unittest.TestCase):
             f"BASE_DOMAIN={BASE}\nKC_HOST={SIGN_IN}\nKC_PUBLIC_URL=https://{SIGN_IN}\nCASTLE_IMAGE=registry.example.test/castle:main\n"
         )
         self.engine = self.here / "engine"
-        for part in ("bin", "backups", "engine/containers", "engine/services", "engine/summary", "engine/slow", "engine/tls"):
+        for part in ("bin", "backups", "engine/containers", "engine/services", "engine/summary", "engine/slow", "engine/tls", "engine/silent"):
             (self.here / part).mkdir(parents=True)
         for name, script in (("podman", ENGINE), ("systemctl", SYSTEMCTL), ("df", DF), ("openssl", OPENSSL.replace("{openssl}", shutil.which("openssl")))):
             (self.here / "bin" / name).write_text(script)
@@ -508,9 +513,15 @@ class Gathering(unittest.TestCase):
     def runs(self, container, state="running/healthy"):
         (self.engine / "containers" / container).write_text(state + "\n")
 
+    def data(self, codename):
+        """A client's database and uploads, as the engine lists them."""
+        with (self.engine / "volumes").open("a") as volumes:
+            volumes.write(f"castle-{codename}_castle_db\ncastle-{codename}_castle_uploads\n")
+
     def tenant(self, codename, summary=SMALL):
         for container in (f"castle-{codename}", f"postgres-{codename}", f"oauth2-proxy-{codename}"):
             self.runs(container)
+        self.data(codename)
         (self.engine / "summary" / codename).write_text(json.dumps(summary) + "\n")
 
     def started(self, command, path="", **how):
@@ -583,11 +594,40 @@ class Gathering(unittest.TestCase):
         self.assertEqual(set((self.engine / "input").read_text().split()), {"/dev/null"})
 
     def test_an_engine_that_does_not_answer_gives_no_status(self):
-        (self.engine / "down").touch()
+        for silent, says in (
+            ("down", "the engine did not list its volumes"),
+            ("silent/volumes", "the engine did not list its volumes"),
+            ("silent/containers", "did not say whether castle-birch is there"),
+        ):
+            with self.subTest(silent):
+                (self.engine / silent).touch()
+                code, said, beside = self.status()
+                (self.engine / silent).unlink()
+                self.assertNotEqual(code, 0)
+                self.assertIsNone(said)
+                self.assertIn(says, beside)
+
+    def test_a_codename_with_data_is_a_tenant_also_when_its_castle_is_gone(self):
+        # Of elm only a client's database and uploads are left, and of amber its database runs besides.
+        self.data("elm")
+        for container in ("castle-amber", "oauth2-proxy-amber"):
+            (self.engine / "containers" / container).unlink()
         code, said, beside = self.status()
-        self.assertNotEqual(code, 0)
-        self.assertIsNone(said)
-        self.assertIn("did not say whether castle-amber is there", beside)
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            [(one["codename"], one["kind"], one["health"]) for one in said["instances"]],
+            [("amber", "tenant", "unhealthy"), ("birch", "canary", "healthy"), ("dune", "cert-only", None), ("elm", "tenant", "unhealthy")],
+        )
+
+    def test_data_under_a_longer_or_shorter_name_is_not_this_codenames(self):
+        (self.engine / "volumes").write_text("castle-elm-two_castle_db\ncastle-el_castle_db\nother-castle-elm_castle_db\ncastle-birchwood_castle_db\n")
+        (self.engine / "containers" / "castle-amber").unlink()
+        code, said, beside = self.status()
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            [(one["codename"], one["kind"]) for one in said["instances"]],
+            [("amber", "canary"), ("birch", "canary"), ("dune", "cert-only")],
+        )
 
     def test_a_tenant_that_prints_something_else_has_no_summary_and_the_rest_is_as_usual(self):
         self.tenant("cedar")

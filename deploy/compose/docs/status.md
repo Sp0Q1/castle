@@ -13,7 +13,7 @@ it and do nothing else.
 | `generated_at` | when the document was written |
 | `platform` | Caddy, Keycloak, its database and, with the bundled nameserver, `dns`: each `healthy`, `starting` or `unhealthy` |
 | `sign_in_certificate_ends` | until when the certificate is valid that the sign-in host hands out |
-| `instances` | every codename that runs or has a certificate: `tenant`, `canary` or `cert-only`, its health, and until when the certificate is valid that is handed out for it. For a tenant also the twelve characters `upgrade` prints for its image, and its summary |
+| `instances` | every codename that runs or has a certificate: `tenant`, `canary` or `cert-only`, its health, and until when the certificate is valid that is handed out for it. For a tenant also the twelve characters `upgrade` prints for its image, and its summary. A codename with a database or uploads on the host is a tenant also when its castle is gone, and is then `unhealthy` |
 | `newest_backup` | when the newest bundle in `BACKUP_DIR` was written |
 | `host` | whether a restart is waiting, how many systemd units have failed, how full the disk with the volumes is, and whether the renewal and backup timers are active |
 
