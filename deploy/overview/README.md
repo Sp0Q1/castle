@@ -27,6 +27,7 @@ this directory.
    for is reading a status.
 
    ```bash
+   mkdir -p -m 700 ~/.ssh
    ssh-keygen -t ed25519 -N '' -C overview -f ~/.ssh/castle-status
    ```
 
@@ -35,12 +36,16 @@ this directory.
    ([`../compose/docs/status.md`](../compose/docs/status.md)).
 
 3. Pin each server's host key. Read it on the server
-   (`cat /etc/ssh/ssh_host_ed25519_key.pub`) and write it here behind the
-   server's address, one line for each server:
+   (`cat /etc/ssh/ssh_host_ed25519_key.pub`): it is one line of three words.
+   Here, put the server's address behind `a=` and the long second word behind
+   `b=`, once for each server:
 
    ```bash
    mkdir -p ~/.config/castle-overview ~/overview
-   echo '203.0.113.10 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexamplehostkeyexamplehostkeyexamplehostkeyexa' >> ~/.config/castle-overview/known_hosts
+   a=203.0.113.10
+   t=ssh-ed25519
+   b=AAAAC3NzaC1lZDI1NTE5AAAAIexamplehostkeyexamplehostkeyexamplehostkeyexa
+   echo "$a $t $b" >> ~/.config/castle-overview/known_hosts
    ```
 
    For a port other than 22 the address is written `[203.0.113.10]:2222`. The
@@ -52,11 +57,14 @@ this directory.
    codename.
 
    ```bash
-   install -m 600 overview.example.toml ~/.config/castle-overview/overview.toml
+   c=~/.config/castle-overview
+   install -m 600 overview.example.toml $c/overview.toml
    ```
 
    The overview refuses a configuration that others on the machine can read,
-   as ssh refuses such a key.
+   as ssh refuses such a key. The `[servers.bundles]` table is for the backups
+   below, and the overview does not use it: leave it out for a server whose
+   backups you keep another way.
 
 5. Make the page once, and open it:
 
@@ -69,28 +77,121 @@ this directory.
 
    ```bash
    mkdir -p ~/.config/systemd/user
-   cat > ~/.config/systemd/user/castle-overview.service <<EOF
-   [Unit]
-   Description=Castle overview
-
-   [Service]
-   Type=oneshot
-   ExecStart=/usr/bin/python3 $PWD/overview.py
-   EOF
-   cat > ~/.config/systemd/user/castle-overview.timer <<'EOF'
-   [Unit]
-   Description=Castle overview, every five minutes
-
-   [Timer]
-   OnCalendar=*:0/5
-   Persistent=true
-
-   [Install]
-   WantedBy=timers.target
-   EOF
+   cp systemd/castle-overview.* ~/.config/systemd/user/
    systemctl --user daemon-reload
    systemctl --user enable --now castle-overview.timer
    ```
+
+   The unit expects this repository at `~/castle`. If it is elsewhere, change
+   the path in `~/.config/systemd/user/castle-overview.service`.
+
+## Keeping each server's newest backup
+
+A server can put its newest backup where one account can read it and do
+nothing else
+([`../compose/docs/backup-and-upgrade.md`](../compose/docs/backup-and-upgrade.md),
+"A copy that another machine fetches"). `bundles.py` asks that account once a
+day and keeps what comes back, the newest thirty for each server.
+
+A bundle is encrypted to your backup key, and that key is not on this machine:
+what is kept here cannot be read here. Keep it that way. `bundles.py` never
+opens a bundle. It wants what comes back to begin as an age file does, to stay
+under eight gigabytes and to arrive within an hour, and keeps nothing else.
+
+1. Make a key for this alone:
+
+   ```bash
+   ssh-keygen -t ed25519 -N '' -C bundles -f ~/.ssh/castle-bundle
+   cat ~/.ssh/castle-bundle.pub
+   ```
+
+2. On the server, give that one line to the account
+   (`./reader-account.sh castle-bundle ... key`, in
+   [`../compose/docs/backup-and-upgrade.md`](../compose/docs/backup-and-upgrade.md)).
+   The fingerprint it prints is the one of `ssh-keygen -lf ~/.ssh/castle-bundle.pub`.
+
+3. Make a directory for that server's bundles, yours alone, and see that the
+   server has the `[servers.bundles]` table of
+   [`overview.example.toml`](overview.example.toml) in
+   `~/.config/castle-overview/overview.toml`. Each server has a directory of
+   its own.
+
+   ```bash
+   mkdir -m 700 ~/castle-backups
+   ```
+
+4. Fetch once:
+
+   ```bash
+   python3 bundles.py
+   ```
+
+   It says `castle-1: kept castle-backup-<time>-<sixteen characters>.tar.age`
+   and the size, which is the size of `newest.tar.age` on the server. A second
+   run says `nothing new`: a bundle that is here already is not kept again.
+
+5. Have it fetched every day:
+
+   ```bash
+   cp systemd/castle-bundles.* ~/.config/systemd/user/
+   systemctl --user daemon-reload
+   systemctl --user enable --now castle-bundles.timer
+   ```
+
+Every server gets a line, or two when an old bundle goes:
+
+| A run says | It means |
+|------------|----------|
+| `kept castle-backup-<time>-<characters>.tar.age` | a bundle that was not here yet. The time is when it was kept here, in UTC, and the characters are the start of its sha256 |
+| `let go of ...` | more than `keep` were here, and the oldest went |
+| `nothing new` | the server's newest backup is one that is here already |
+| `nothing new since <time>` | and that for more than a day and a half: the server's backups are not written, or not put where the account reads them. The run fails |
+| `no bundle: ...` | nothing was kept, for the reason given. The run fails |
+
+The reasons are the page's (`no connection`, `no answer in time`, `another
+host key than the one pinned here`, `the server does not take this key`, `the
+server has none to give yet`), and these:
+
+| The reason | It means |
+|------------|----------|
+| `an answer that is too large` | more than eight gigabytes came. It was not read further |
+| `something that is not a bundle` | what came does not begin as an age file does |
+| `there is no key at`, `there is no directory at` | what the table names is not there |
+| `the key ... is open to others`, `the directory ... is not this user's alone to write to` | `chmod 600` the key, `chmod 700` the directory |
+| `another run is fetching into the same directory` | the timer's run and one by hand at the same time: the second gives up, and the next run fetches |
+| `this machine's clock is behind the time of the newest bundle kept here` | the oldest go by the times in their names, so a bundle is not kept under an earlier time than one that is here. Set the clock; or, if a file here has a time that is still to come, see where it came from |
+| `this machine could not keep it` | the reason is the system's, such as a disk that is full |
+
+A run that fails for one server still asks the others, and ends as failed.
+That shows here, and not on the page:
+
+```bash
+systemctl --user status castle-bundles.service
+journalctl --user -u castle-bundles.service -n 20
+```
+
+Three things to know about the room this takes and what it is worth:
+
+- A run reads the server's newest backup whole before it can tell whether it
+  is one that is here already. So there has to be room for one bundle more
+  than are kept. A run that is stopped, or that the disk stops, takes away
+  what it had half written; what a run that was killed left is taken away by
+  the next.
+- A server that is taken over can send anything that begins as an age file:
+  up to eight gigabytes a day, and each day another. After `keep` days of that,
+  the bundles from before are gone from here. `keep` is how long you have to
+  notice.
+- What is here is as old as the last run. A day this machine was off is
+  caught up when it is on again.
+
+When a server is lost, one of these files and the backup key are what a new
+one is made from ("On a fresh box" in
+[`../compose/docs/backup-and-upgrade.md`](../compose/docs/backup-and-upgrade.md)).
+On the machine that has the key, this shows that a bundle opens with it:
+
+```bash
+age -d -i castle-backup.key castle-backup-<name>.tar.age | tar -tf - | head
+```
 
 ## Reading the page
 
@@ -145,7 +246,9 @@ A server that is taken over can say anything about itself, and can leave
 things out. It cannot change what the page shows of another server, put text
 or a link of its choosing on the page, or reach this machine: what it answers
 is read up to a megabyte, taken apart field by field, and shown only if every
-field is what a status has there.
+field is what a status has there. What it sends as its newest backup is kept
+as a file and never opened ("Keeping each server's newest backup" says how
+much that can be).
 
 ## Tests
 
