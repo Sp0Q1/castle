@@ -84,76 +84,48 @@ the overview says so after fifteen minutes.
 
 ## The account that reads it
 
-The block below needs OpenSSH 9.2 or newer, which Debian 13 has. It can be run
-again: it makes what is not there yet and writes the rest anew.
+`reader-account.sh` makes an account that can do one thing over ssh: print
+one file. It needs OpenSSH 9.2 or newer, which Debian 13 has, and it can be
+run again: it makes what is not there yet and makes right what is not as it
+should be. As root, in `deploy/compose`:
 
 ```bash
-getent group castle-status >/dev/null || groupadd --system castle-status
-getent passwd castle-status >/dev/null || useradd --system --gid castle-status --home-dir /var/lib/castle-status \
-  --no-create-home --shell /bin/sh --password '*' castle-status
-touch /etc/ssh/castle-status.keys && chmod 644 /etc/ssh/castle-status.keys
-cat > /etc/ssh/sshd_config.d/00-castle-status.conf <<'EOF'
-Match User castle-status
-    AuthenticationMethods publickey
-    PasswordAuthentication no
-    KbdInteractiveAuthentication no
-    AuthorizedKeysFile /etc/ssh/castle-status.keys
-    ForceCommand /usr/bin/cat /var/lib/castle-status/status.json
-    PermitTTY no
-    DisableForwarding yes
-    AllowTcpForwarding no
-    AllowStreamLocalForwarding no
-    AllowAgentForwarding no
-    X11Forwarding no
-    PermitTunnel no
-    PermitUserRC no
-    AcceptEnv CASTLE_STATUS_TAKES_NONE
-    MaxSessions 1
-    UnusedConnectionTimeout 30
-EOF
-mkdir -p /run/sshd
-sshd -t || rm /etc/ssh/sshd_config.d/00-castle-status.conf
-if systemctl -q is-active ssh.service && sshd -t; then systemctl reload ssh 2>/dev/null || systemctl restart ssh; fi
-uid="$(id -u castle-status)" && [ -n "$uid" ] \
-  && mkdir -p "/etc/systemd/system/user-$uid.slice.d" \
-  && printf '[Slice]\nTasksMax=12\n' > "/etc/systemd/system/user-$uid.slice.d/castle-status.conf" \
-  && systemctl daemon-reload
+./reader-account.sh castle-status /var/lib/castle-status/status.json
 ```
 
-sshd tests its configuration with the block in it (the test needs
-`/run/sshd`, which goes away when sshd is stopped), and a block that fails the
-test is taken out again. A sshd that runs is then told to read its
-configuration anew; where its socket starts it (`ssh.socket`) that takes a
-restart, which the line does by itself. One that does not run reads the block
-when it starts. Sessions that are open stay open; all the same, see that a
-second one gets in before you close the one you are in.
+It ends with `the block is in effect`.
 
-Then see that sshd gives the account what the block says, and nothing that
-another block set before it:
+An account of that name that is there already is taken for this one only if
+its home is the file's directory and its shell `/bin/sh`. Any other is left as
+it is, and the script says so and stops.
+
+What sshd is told about the account is a block of its own,
+`/etc/ssh/sshd_config.d/00-castle-status.conf`. It comes to its place whole.
+sshd tests its configuration with the block in it (the test needs `/run/sshd`,
+which goes away when sshd is stopped), and a block that fails the test is
+taken out again: the one from before is put back, if there was one. A block
+that was there and is not as the script writes it is written anew, and the
+script shows what it loses and what it gets.
+
+A sshd that runs is then told to read its configuration anew, once for a
+block and not at every run. Where its socket starts it (`ssh.socket`) that
+takes a restart, which the script does by itself: such a sshd ends when it is
+sent a reload. systemd refuses a unit that is restarted too often in a short
+time, and should it refuse this one, the script starts sshd afresh and says
+so. One that does not run reads the block when it starts. Sessions that are
+open stay open; all the same, see that a second one gets in before you close
+the one you are in.
+
+At its end the script asks sshd what it gives the account, holds that against
+the block (what the block says, and nothing that another block set before
+it), and sees that the account can read the file. The same question, at any
+time, changing nothing:
 
 ```bash
-diff <(sshd -T -C user=castle-status,host=x,addr=127.0.0.1 | grep -E '^(authenticationmethods|passwordauthentication|kbdinteractiveauthentication|authorizedkeysfile|forcecommand|permittty|disableforwarding|allowtcpforwarding|allowstreamlocalforwarding|allowagentforwarding|x11forwarding|permittunnel|permituserrc|acceptenv|maxsessions|unusedconnectiontimeout) ' | LC_ALL=C sort) - <<'EOF' && echo "the block is in effect"
-acceptenv CASTLE_STATUS_TAKES_NONE
-allowagentforwarding no
-allowstreamlocalforwarding no
-allowtcpforwarding no
-authenticationmethods publickey
-authorizedkeysfile /etc/ssh/castle-status.keys
-disableforwarding yes
-forcecommand /usr/bin/cat /var/lib/castle-status/status.json
-kbdinteractiveauthentication no
-maxsessions 1
-passwordauthentication no
-permittty no
-permittunnel no
-permituserrc no
-unusedconnectiontimeout 30
-x11forwarding no
-EOF
+./reader-account.sh castle-status /var/lib/castle-status/status.json check
 ```
 
-It prints `the block is in effect` and nothing else. A line it prints instead
-is a setting that is not as the block has it:
+It prints `the block is in effect`, or what is not as it should be:
 
 - `forcecommand none` and the rest at their defaults: sshd refused the block,
   and it was removed again rather than left for the next restart to stumble
@@ -164,6 +136,17 @@ is a setting that is not as the block has it:
   setting. The file's name puts it first among the drop-ins; a block in the
   main file above its `Include` line, or a drop-in whose name sorts before
   `00-castle-status.conf`, has to make way.
+- the account cannot read the file: the file is not there yet (the timer
+  above writes it), or it or its directory is not the group's to read.
+- what sshd itself says, when its configuration does not pass its own test.
+
+The question is put for a connection that this server makes to itself, and
+answered from sshd's files as they are now. A `Match` block of your own that
+names other addresses is not asked about, nor is a setting outside the block
+that keeps the account out altogether (`AllowUsers`) or lets other keys in
+than the ones in its keys file (`AuthorizedKeysCommand`,
+`TrustedUserCAKeys`). Whether a key gets in, and what comes back, shows from
+the other machine.
 
 The account signs in with a key and in no other way: its password field is
 one that no password matches. Whatever the other side asks for, the session
@@ -177,9 +160,8 @@ its directory.
 
 Everything the account has running at one time is held to twelve processes,
 which is two answers under way: systemd places each of its ssh sessions in the
-account's slice (on Debian, `libpam-systemd` does that), and the block's last
-lines put that limit on the slice of this account and of no other: they do
-nothing when the account is not there. Someone who has a key and keeps
+account's slice (on Debian, `libpam-systemd` does that), and the script puts
+that limit on the slice of this account and of no other. Someone who has a key and keeps
 connections open, reading nothing, can hold that much and no more; while they
 do, the next connection is refused, and the overview shows the server as one
 that gives no status.
@@ -187,17 +169,24 @@ that gives no status.
 ### Giving the overview a key
 
 The machine that runs the overview makes a key
-([`../../overview/README.md`](../../overview/README.md)). Its public half goes
-on one line of the keys file, behind `restrict` and the one command the key is
-for:
+([`../../overview/README.md`](../../overview/README.md)). Its public half is
+one line, the contents of `~/.ssh/castle-status.pub` there:
 
 ```bash
-echo 'restrict,command="/usr/bin/cat /var/lib/castle-status/status.json" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexamplekeyexamplekeyexamplekeyexamplekeyex overview' >> /etc/ssh/castle-status.keys
+./reader-account.sh castle-status /var/lib/castle-status/status.json key
 ```
 
-The line says of this key what the block says of the account. Where the block
-is what sshd reads, the block decides; should it ever not be, the key still
-prints the status and does nothing else.
+The script waits for that line: paste it and press Enter. It takes a line that
+is a key and nothing else, writes it into `/etc/ssh/castle-status.keys` behind
+`restrict` and the one command the key is for, and prints the key's
+fingerprint. `ssh-keygen -lf ~/.ssh/castle-status.pub` on the other machine
+prints the same one.
+
+What is written says of this key what the block says of the account: a
+second lock on the same door. Should another block, read before this one,
+change single settings for the account, this key still gets no terminal and
+no forwarding. Should sshd not read the block at all, it does not look in
+this keys file either, and the key opens nothing.
 
 That machine also needs this server's host key, to know that it is asking the
 right server. Read it here, where it cannot have been swapped on the way:
@@ -217,15 +206,13 @@ takes away only what the steps above made):
 ```bash
 systemctl disable --now castle-status.timer
 rm -f /etc/systemd/system/castle-status.{service,timer}
-for d in /etc/systemd/system/user-*.slice.d; do
-  [ -e "$d/castle-status.conf" ] && rm "$d/castle-status.conf" && rmdir --ignore-fail-on-non-empty "$d"
-done
 systemctl daemon-reload
-rm -f /etc/ssh/sshd_config.d/00-castle-status.conf /etc/ssh/castle-status.keys
-if systemctl -q is-active ssh.service && sshd -t; then systemctl reload ssh 2>/dev/null || systemctl restart ssh; fi
-loginctl terminate-user castle-status 2>/dev/null || true   # what is left of its sessions
-sleep 2
-getent passwd castle-status >/dev/null && userdel castle-status   # takes its group with it
-getent group castle-status >/dev/null && groupdel castle-status
+f=/var/lib/castle-status/status.json
+./reader-account.sh castle-status $f remove
 rm -rf /var/lib/castle-status
 ```
+
+`remove` takes the account, its keys, its block and its limit away, and tells
+sshd. The file and its directory it leaves, as root's alone: the group goes
+with the account, and its number is free for another. An account of that name
+that the script did not make it does not touch.
