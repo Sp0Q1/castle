@@ -150,8 +150,15 @@ holds.
   with Keycloak every four minutes (`--cookie-refresh=4m`, shorter than the
   access token's five) and ends after ten hours (`--cookie-expire=10h`).
 - So the realm's limits apply to the portal: thirty minutes without use ends
-  the session, and so does anything an administrator does to the user or
-  their session in Keycloak.
+  the session, ten hours end it in any case, and so does anything an
+  administrator does to the user or their session in Keycloak. The ten hours
+  are the realm's (`ssoSessionMaxLifespan`): the cookie's own ten hours begin
+  again at every refresh.
+- The portal's client is given what the proxy asks for and no scope beyond
+  it. Keycloak hands a new client its optional scopes, and one of them
+  (`offline_access`) makes a session that none of those limits ends. The
+  realm script takes them off the client when the realm is made, and
+  `castlectl upgrade` does the same for a realm that was made before.
 - Sign-out (`/oauth2/sign_out`) ends the Keycloak session as well
   (`--backend-logout-url`). The edge answers that address to a browser that
   goes there and to no request a page makes for an image, a font or a
