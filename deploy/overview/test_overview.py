@@ -23,8 +23,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import tomllib
+import types
 import unittest
 import unittest.mock
 
@@ -780,18 +780,53 @@ class Asking(unittest.TestCase):
         self.assertLessEqual(names, {"PATH", "LC_ALL", "PWD", "OLDPWD", "SHLVL", "_"})
 
     def test_an_answer_that_is_too_large_is_not_read_to_the_end(self):
-        started = time.monotonic()
-        self.assertIn("too large", self.reason("exec head -c 50000000 /dev/zero"))
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        all_taken = pathlib.Path(directory.name, "all-taken")
+        # Fifty times what is read. Only a program whose every byte was taken gets to say so in a file: this
+        # one is stopped with most of them still to print, and it is gone by the time the reason is back.
+        self.assertIn("too large", self.reason(f"head -c 50000000 /dev/zero && echo > {all_taken}"))
+        self.assertFalse(all_taken.exists())
+        # And one that never ends: that the test goes on says it was not read to an end.
         self.assertIn("too large", self.reason("while :; do echo 0123456789abcdef0123456789abcdef; done"))
-        self.assertLess(time.monotonic() - started, 10)
 
     def test_a_server_that_does_not_answer_is_not_waited_for(self):
-        self.addCleanup(setattr, overview, "ANSWER_SECONDS", overview.ANSWER_SECONDS)
-        overview.ANSWER_SECONDS = 1
-        started = time.monotonic()
-        self.assertIn("in time", self.reason("sleep 30"))
-        self.assertIn("in time", self.reason("exec >&- 2>&-; sleep 30"))
-        self.assertLess(time.monotonic() - started, 8)
+        """The time is the test's to tell. A program that never ends, whether it keeps open what it prints to
+        or closes it, is given up on when the time is over, and stopped. One that answers a moment before
+        that is heard."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        over = overview.ANSWER_SECONDS
+
+        def clock(is_over):
+            """In place of the clock overview.run reads: nothing has passed at its first look, then the time
+            is almost over, and over once `is_over` says so. Looked at again and again after that, it fails
+            the test, which would otherwise wait without end."""
+            looks = {"all": 0, "late": 0}
+
+            def monotonic():
+                looks["all"] += 1
+                if looks["all"] == 1:
+                    return 0.0
+                if not is_over():
+                    return over - 0.01
+                looks["late"] += 1
+                self.assertLess(looks["late"], 100, "the time is over, and it is still waited")
+                return float(over)
+
+            return unittest.mock.patch.object(overview, "time", types.SimpleNamespace(monotonic=monotonic))
+
+        for number, never in enumerate(("exec sleep infinity", "exec >&- 2>&-; exec sleep infinity")):
+            with self.subTest(never):
+                there = pathlib.Path(directory.name, f"there-{number}")
+                # The time is over once the program is seen to run, and not before.
+                with clock(lambda: there.exists() and there.read_text().strip()):
+                    self.assertIn("in time", self.reason(f"echo $$ > {there}; {never}"))
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(int(there.read_text()), 0)
+        stub(self, "echo an answer")
+        with clock(lambda: False):
+            self.assertEqual(overview.ask(SERVER), b"an answer\n")
 
     def test_the_reason_is_what_ssh_itself_said_in_this_programs_words(self):
         def ssh_says(words, status=255):
@@ -855,11 +890,9 @@ class Asking(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         size = pathlib.Path(directory.name, "size")
-        started = time.monotonic()
         said = self.reason(f'{LOG}head -c 50000000 /dev/zero >> "$log"; wc -c < "$log" > {size}; exit 255')
         self.assertIn("no connection", said)
         self.assertEqual(int(size.read_text()), overview.DIAGNOSTIC_BYTES)
-        self.assertLess(time.monotonic() - started, 10)
 
     def test_what_ssh_says_goes_to_a_file_of_its_own_that_does_not_stay(self):
         directory = tempfile.TemporaryDirectory()
