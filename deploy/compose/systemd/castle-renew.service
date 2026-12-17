@@ -6,7 +6,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-# castlectl sources ./.env itself, so it only needs the right cwd.
+# castlectl reads the .env beside itself, wherever it is started from.
 # Adjust the paths if you cloned somewhere other than /opt/castle.
 WorkingDirectory=/opt/castle/deploy/compose
 ExecStart=/opt/castle/deploy/compose/castlectl renew-pool
