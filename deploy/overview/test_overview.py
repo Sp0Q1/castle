@@ -1163,11 +1163,43 @@ class Configuration(unittest.TestCase):
         asked.assert_not_called()
         self.assertFalse(os.path.exists(os.path.join(self.directory, "index.html")))
 
-    def test_two_servers_need_two_names(self):
-        twice = self.example + "\n" + self.example.split("# One table for every castle server.")[1]
-        with self.assertRaises(overview.Misconfigured):
-            self.configured(twice)
-        self.assertEqual(len(self.configured(twice.replace('name = "castle-1"', 'name = "castle-2"', 1))["servers"]), 2)
+    def test_two_servers_need_two_names_and_two_places_for_their_bundles(self):
+        second = self.example.split("# One table for every castle server.")[1].replace('name = "castle-1"', 'name = "castle-2"')
+        kept = '"/home/overview/castle-backups"'
+        for twice in (
+            self.example + "\n" + second.replace('name = "castle-2"', 'name = "castle-1"').replace(kept, '"/home/overview/others"'),
+            self.example + "\n" + second,
+            self.example + "\n" + second.replace(kept, '"/home/overview/./castle-backups/"'),
+            self.example + "\n" + second.replace(kept, '"/home/overview/others/../castle-backups"'),
+        ):
+            with self.assertRaises(overview.Misconfigured):
+                self.configured(twice)
+        both = self.configured(self.example + "\n" + second.replace(kept, '"/home/overview/others"'))
+        self.assertEqual([server["name"] for server in both["servers"]], ["castle-1", "castle-2"])
+
+    def test_the_bundles_key_and_directory_are_not_the_overviews_to_look_for(self):
+        """The example names a key and a directory for bundles.py that are not there in this test."""
+        table = self.configured(self.example)["servers"][0]["bundles"]
+        self.assertEqual(table, {"user": "castle-bundle", "key": "/home/overview/.ssh/castle-bundle", "directory": "/home/overview/castle-backups", "keep": 30})
+        without = self.example.split("# That server's newest backup")[0]
+        self.assertIsNone(self.configured(without)["servers"][0]["bundles"])
+
+    def test_a_bundles_table_that_does_not_fit_is_refused(self):
+        for name, (old, new) in {
+            "a user with a space": ('user = "castle-bundle"', 'user = "castle-bundle -v"'),
+            "a key that is no path": ('key = "/home/overview/.ssh/castle-bundle"', 'key = "castle-bundle"'),
+            "a directory with a space": ('"/home/overview/castle-backups"', '"/home/overview/castle backups"'),
+            "nothing kept": ("keep = 30", "keep = 0"),
+            "a number as a word": ("keep = 30", 'keep = "30"'),
+            "yes for a number": ("keep = 30", "keep = true"),
+            "one setting too many": ("keep = 30", "keep = 30\nlimit = 1"),
+            "one setting too few": ("keep = 30", ""),
+        }.items():
+            with self.subTest(name):
+                self.assertIn(old, self.example)
+                with self.assertRaises(overview.Misconfigured) as refused:
+                    self.configured(self.example.replace(old, new))
+                self.assertIn("bundles", str(refused.exception))
 
 
 if __name__ == "__main__":

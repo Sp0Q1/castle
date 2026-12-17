@@ -1,0 +1,8 @@
+[Unit]
+Description=Castle: fetch each server's newest backup
+Documentation=https://github.com/Sp0Q1/castle/blob/main/deploy/overview/README.md
+
+[Service]
+Type=oneshot
+# The repository is expected at ~/castle: change the path if it is elsewhere.
+ExecStart=/usr/bin/python3 %h/castle/deploy/overview/bundles.py
