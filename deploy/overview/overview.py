@@ -328,40 +328,39 @@ def ask(server):
         os.unlink(said)
 
 
-def asked(server, said):
-    exit_status, printed, _ = run(
-        [
-            *SSH,
-            "-F", "none",
-            "-E", said,
-            "-T",
-            "-o", "BatchMode=yes",
-            "-o", "StrictHostKeyChecking=yes",
-            "-o", f"UserKnownHostsFile={server['known_hosts']}",
-            "-o", "GlobalKnownHostsFile=/dev/null",
-            "-o", "UpdateHostKeys=no",
-            "-o", "IdentitiesOnly=yes",
-            "-o", "IdentityAgent=none",
-            "-o", f"IdentityFile={server['key']}",
-            "-o", "PreferredAuthentications=publickey",
-            "-o", "ClearAllForwardings=yes",
-            "-o", "ForwardAgent=no",
-            "-o", "PermitLocalCommand=no",
-            "-o", "ConnectTimeout=10",
-            "-o", "ServerAliveInterval=5",
-            "-o", "ServerAliveCountMax=3",
-            "-o", "LogLevel=FATAL",
-            "-p", str(server["port"]),
-            "-l", server["user"],
-            "--", server["host"],
-        ],
-        ANSWER_BYTES,
-        ANSWER_SECONDS,
-    )
-    if exit_status == 0:
-        return printed
-    if 0 < exit_status < 255:
-        raise NoAnswer("the server has none to give yet, or could not read it")
+def ssh(server, user, key, said):
+    """The command that asks a server as one of its accounts. ssh takes
+    nothing from this machine's or this user's own configuration, and writes
+    what it has to say to the file `said`."""
+    return [
+        *SSH,
+        "-F", "none",
+        "-E", said,
+        "-T",
+        "-o", "BatchMode=yes",
+        "-o", "StrictHostKeyChecking=yes",
+        "-o", f"UserKnownHostsFile={server['known_hosts']}",
+        "-o", "GlobalKnownHostsFile=/dev/null",
+        "-o", "UpdateHostKeys=no",
+        "-o", "IdentitiesOnly=yes",
+        "-o", "IdentityAgent=none",
+        "-o", f"IdentityFile={key}",
+        "-o", "PreferredAuthentications=publickey",
+        "-o", "ClearAllForwardings=yes",
+        "-o", "ForwardAgent=no",
+        "-o", "PermitLocalCommand=no",
+        "-o", "ConnectTimeout=10",
+        "-o", "ServerAliveInterval=5",
+        "-o", "ServerAliveCountMax=3",
+        "-o", "LogLevel=FATAL",
+        "-p", str(server["port"]),
+        "-l", user,
+        "--", server["host"],
+    ]
+
+
+def gave_up(server, user, said):
+    """Why ssh itself gave up, from what it wrote to `said`."""
     with open(said, "rb") as diagnostics:
         told = diagnostics.read(DIAGNOSTIC_BYTES + 1)
     # The far side can put words of its own into some of what ssh writes, line
@@ -369,10 +368,19 @@ def asked(server, said):
     # when ssh's one line about it is all there is, and a refused key only when
     # ssh's line about that, which names the host in lower case, comes first.
     if told in (b"Host key verification failed.\r\n", b"Host key verification failed.\n"):
-        raise NoAnswer("another host key than the one pinned here")
-    if told.startswith(f"{server['user']}@{server['host'].lower()}: Permission denied (".encode()):
-        raise NoAnswer("the server does not take this key")
-    raise NoAnswer("no connection")
+        return NoAnswer("another host key than the one pinned here")
+    if told.startswith(f"{user}@{server['host'].lower()}: Permission denied (".encode()):
+        return NoAnswer("the server does not take this key")
+    return NoAnswer("no connection")
+
+
+def asked(server, said):
+    exit_status, printed, _ = run(ssh(server, server["user"], server["key"], said), ANSWER_BYTES, ANSWER_SECONDS)
+    if exit_status == 0:
+        return printed
+    if 0 < exit_status < 255:
+        raise NoAnswer("the server has none to give yet, or could not read it")
+    raise gave_up(server, server["user"], said)
 
 
 # --- the configuration ------------------------------------------------------
@@ -390,6 +398,19 @@ SETTINGS = {
     "known_hosts": r"/[A-Za-z0-9._/+@-]+",
     "base_domain": r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+",
 }
+
+
+def bundles(table, want):
+    """A server's `bundles` table: as whom bundles.py asks for the server's
+    newest backup, and where it keeps what comes back. Whether that key and
+    that directory are there is for bundles.py to see when it uses them: the
+    overview needs neither."""
+    want(type(table) is dict and table.keys() == {"user", "key", "directory", "keep"}, "`bundles` wants user, key, directory, keep")
+    for name, shape in (("user", SETTINGS["user"]), ("key", SETTINGS["key"]), ("directory", SETTINGS["key"])):
+        fits = type(table[name]) is str and re.fullmatch(shape, table[name]) is not None
+        want(fits, f"`bundles.{name}` is not what it should be")
+    want(type(table["keep"]) is int and 0 < table["keep"] <= 1000, "`bundles.keep` is not a number of bundles")
+    return table
 
 
 def configuration(path):
@@ -428,8 +449,8 @@ def configuration(path):
     servers = []
     for at, table in enumerate(tables, start=1):
         where = f"server {at}"
-        server = {"port": 22, "clients": {}} | table
-        known = SETTINGS.keys() | {"port", "clients"}
+        server = {"port": 22, "clients": {}, "bundles": None} | table
+        known = SETTINGS.keys() | {"port", "clients", "bundles"}
         want(server.keys() == known, f"{where}: wants {', '.join(SETTINGS)}")
         for name, shape in SETTINGS.items():
             fits = type(server[name]) is str and re.fullmatch(shape, server[name]) is not None
@@ -444,8 +465,13 @@ def configuration(path):
             want(CODENAME.fullmatch(codename) is not None, f"{where}: `{codename}` is not a codename")
             named = type(name) is str and 0 < len(name) <= 80 and name.isprintable()
             want(named, f"{where}: what `{codename}` is called is not a line of text")
+        if server["bundles"] is not None:
+            server["bundles"] = bundles(server["bundles"], lambda holds, what: want(holds, f"{where}: {what}"))
         servers.append(server)
     want(len({server["name"] for server in servers}) == len(servers), "two servers with one name")
+    # One directory, however it is written: bundles.py counts what it keeps by the directory.
+    kept = [os.path.realpath(server["bundles"]["directory"]) for server in servers if server["bundles"]]
+    want(len(set(kept)) == len(kept), "two servers keep their bundles in one directory")
     return {"output": output, "servers": servers}
 
 
