@@ -9,7 +9,7 @@ use loco_rs::{boot::run_task, task, testing::prelude::*};
 use sea_orm::{DatabaseBackend, EntityTrait, ModelTrait, PaginatorTrait};
 use serial_test::serial;
 
-use super::authz::{bearer, fresh_db, seed};
+use super::authz::{bearer, fresh_db, on_postgres_by_order, seed, ENGINE};
 
 /// Runs the operator's `user:anonymize` task, the way it is run on a live instance.
 async fn anonymize(ctx: &loco_rs::app::AppContext, email: &str) -> loco_rs::Result<()> {
@@ -155,7 +155,13 @@ async fn an_anonymized_person_leaves_their_words_and_nothing_else() {
 async fn the_database_refuses_to_delete_a_user_with_content() {
     fresh_db();
     request::<App, _, _>(|_request, ctx| async move {
+        // What is tested here is Postgres's doing. A run that was told it is
+        // on Postgres does not pass this by.
         if ctx.db.get_database_backend() != DatabaseBackend::Postgres {
+            assert!(
+                !on_postgres_by_order(),
+                "{ENGINE} says Postgres, and this is not one"
+            );
             return;
         }
         seed(&ctx).await;
