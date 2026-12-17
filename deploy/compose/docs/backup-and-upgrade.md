@@ -226,7 +226,10 @@ can't be re-derived:
 **It bundles each tenant's DB together with its secrets and cert**, so a restore
 never leaves a database without the secrets that make it usable.
 
-Not in the bundle: a logo in `branding/`. Keep a copy of that file.
+Not in the bundle: a logo in `branding/`. Keep a copy of that file. And what
+was set up on the host itself: the timers, and the accounts that read the
+status and the newest backup, with their keys and directories
+([`status.md`](status.md), and "A copy that another machine fetches" below).
 
 ### Key custody (do this once, off the VPS)
 
@@ -298,6 +301,62 @@ never sees plaintext — object storage, another VPS, or a NAS are all fine. If 
 push fails, the bundle is kept locally and the run exits non-zero (so the timer's
 `journalctl` flags it) rather than being pruned away.
 
+**A copy that another machine fetches.** The other way round: this server
+pushes nothing and has no way into anything. It puts the newest backup where
+one account can read it, and a machine of yours, such as the one that makes
+the overview, fetches it with a key that is good for nothing else here.
+
+In `.env`:
+
+```bash
+BACKUP_NEWEST=/var/lib/castle-bundle/newest.tar.age
+```
+
+Then, once, as root, in `deploy/compose`:
+
+```bash
+getent group castle-bundle >/dev/null || groupadd --system castle-bundle
+install -d -m 2750 -o root -g castle-bundle /var/lib/castle-bundle
+./castlectl backup
+./reader-account.sh castle-bundle /var/lib/castle-bundle/newest.tar.age
+```
+
+From then on every `backup` also puts its bundle at that path, in one step:
+whoever reads the file gets a whole bundle, the one from before or the new
+one. The file is root's and readable by the group `castle-bundle`, which the
+directory's mode gives it. A tenant's `export` is not put there.
+
+If the bundle cannot be put there, the run says so and exits non-zero, as
+when a push fails: the bundle is kept in `BACKUP_DIR`, and nothing is pruned.
+With `BACKUP_PUSH_CMD` set as well, each of the two is tried whatever became
+of the other. The server cannot know whether the copy was fetched: the machine
+that fetches says when a server's newest backup has stayed the same for too
+long.
+
+The account `castle-bundle` can print that one file over ssh and do nothing
+else. It is made as the account that reads the status is, and
+[`status.md`](status.md) says what such an account is held to. The machine
+that fetches gets in with its own key
+([`../../overview/README.md`](../../overview/README.md)); the public half is
+one line:
+
+```bash
+./reader-account.sh castle-bundle /var/lib/castle-bundle/newest.tar.age key
+```
+
+Paste the line and press Enter. That machine holds bundles it cannot read:
+they are encrypted to your offline key, which belongs on that machine as
+little as on this server.
+
+To stop: take the `BACKUP_NEWEST` line out of `.env`, then, as root, in
+`deploy/compose`:
+
+```bash
+f=/var/lib/castle-bundle/newest.tar.age
+./reader-account.sh castle-bundle $f remove
+rm -rf /var/lib/castle-bundle
+```
+
 ## Restoring
 
 `restore` is idempotent and safe to re-run; it restores the files, then loads the
@@ -322,6 +381,11 @@ On a server with another address than the one the bundle came from, change
 in `KC_ADMIN_FROM`, if one is set there), and point the sign-in host's record
 and the delegation's glue record at the new address. With the bundled
 nameserver each codename's record is published as it is provisioned.
+
+What was set up on the host comes after that, as on the first day: the
+timers, and the accounts for the status and for the newest backup. Until the
+directory of `BACKUP_NEWEST` is there again, `castlectl backup` writes its
+bundle, says that it could not put the copy there, and exits non-zero.
 
 Re-running is harmless: each pass loads whatever is now reachable and names
 the tenants it could not reach yet. The `--yes` flag is required because a

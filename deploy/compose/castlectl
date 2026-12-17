@@ -150,6 +150,7 @@ BACKUP_AGE_RECIPIENT="${BACKUP_AGE_RECIPIENT:-}"   # age public key (age1…) �
 BACKUP_AGE_IDENTITY="${BACKUP_AGE_IDENTITY:-}"     # age identity file — required to restore
 BACKUP_KEEP="${BACKUP_KEEP:-14}"                   # keep this many local bundles (0 = keep all)
 BACKUP_PUSH_CMD="${BACKUP_PUSH_CMD:-}"             # optional off-box copy per bundle ({} = its path)
+BACKUP_NEWEST="${BACKUP_NEWEST:-}"                 # optional: a file where the newest backup is also put, for another machine to fetch
 # postgres:18-alpine is already pinned by the deployment, so reuse it as the
 # utility image for tar-ing volumes (busybox tar) — no extra image to pull.
 UTIL_IMAGE="${UTIL_IMAGE:-docker.io/library/postgres:18-alpine}"
@@ -966,12 +967,33 @@ platform_exec(){ $COMPOSE -f platform.compose.yml exec -T "$@"; }
 # its path (otherwise the path is appended), so any transport works:
 #   BACKUP_PUSH_CMD='rclone copy {} b2:castle-backups/'
 #   BACKUP_PUSH_CMD='rsync -a {} backups@vault:/srv/castle/'
-push_bundle(){ # <bundle>
+push_bundle(){ # <bundle>; says so and returns 1 when the command fails
   [[ -n "$BACKUP_PUSH_CMD" ]] || return 0
   local out="$1" push="$BACKUP_PUSH_CMD"
   case "$push" in *'{}'*) push="${push//\{\}/$out}" ;; *) push="$push \"$out\"" ;; esac
   echo "off-box copy"
-  eval "$push" || die "BACKUP_PUSH_CMD failed (bundle kept locally at $out)"
+  eval "$push" || { echo "castlectl: BACKUP_PUSH_CMD failed (bundle kept locally at $out)" >&2; return 1; }
+}
+
+# A copy that another machine fetches (optional). The newest backup is also
+# put at $BACKUP_NEWEST, in one step, so that whoever reads the file gets a
+# whole bundle: the one from before, or this one. All the other machine needs
+# here is an account that can read that one file (docs/backup-and-upgrade.md),
+# and this server needs no way into anything. The file takes the group of the
+# directory it is in. A tenant's export is not put there.
+place_newest(){ # <bundle>; says so and returns 1 when it could not be put there
+  [[ -n "$BACKUP_NEWEST" ]] || return 0
+  if [[ "$BACKUP_NEWEST" != /* || -d "$BACKUP_NEWEST" ]]; then
+    echo "castlectl: BACKUP_NEWEST is a file's whole path, from / on, and not a directory: the bundle was not put there (it is kept at $1)" >&2
+    return 1
+  fi
+  if install -m 640 "$1" "$BACKUP_NEWEST.new" && mv -fT "$BACKUP_NEWEST.new" "$BACKUP_NEWEST"; then
+    echo "the newest bundle is also at $BACKUP_NEWEST"
+  else
+    rm -f "$BACKUP_NEWEST.new"
+    echo "castlectl: the bundle could not be put at $BACKUP_NEWEST (it is kept at $1)" >&2
+    return 1
+  fi
 }
 
 backup(){
@@ -1021,11 +1043,16 @@ backup(){
   sync "$BACKUP_DIR" 2>/dev/null || true
   echo "wrote $out ($(du -h "$out" | cut -f1)) — decrypt needs your offline age identity."
 
-  push_bundle "$out"
+  # The ways off this machine are each tried, whatever became of the other.
+  # When one fails nothing is pruned, the tenants are still named below, and
+  # the run ends as failed.
+  local off=0
+  push_bundle "$out" || off=1
+  place_newest "$out" || off=1
 
   # Retention: keep the newest $BACKUP_KEEP bundles locally — they're
   # age-encrypted, so pruning old local copies is safe once they're off-box.
-  if [[ "$BACKUP_KEEP" =~ ^[0-9]+$ ]] && (( BACKUP_KEEP > 0 )); then
+  if (( off == 0 )) && [[ "$BACKUP_KEEP" =~ ^[0-9]+$ ]] && (( BACKUP_KEEP > 0 )); then
     ls -1t "$BACKUP_DIR"/castle-backup-*.tar.age 2>/dev/null | tail -n +"$((BACKUP_KEEP + 1))" \
       | while read -r old; do rm -f "$old" && echo "  pruned $(basename "$old")"; done
   fi
@@ -1033,7 +1060,8 @@ backup(){
   # The bundle was written (and pushed/pruned) so the tenants that DID dump are
   # safe, but if any tenant was incomplete, exit nonzero — a cron/timer run must
   # not look clean when a tenant's data is missing.
-  batch_result backup "$tcount" "${bfails[@]}" || return 1
+  batch_result backup "$tcount" "${bfails[@]}" || off=1
+  return "$off"
 }
 
 # Restore is idempotent and safe to re-run: it restores the files, then loads the
@@ -1136,7 +1164,7 @@ export_tenant(){ # <codename>
     || { rm -f "$out.part"; die "encrypt failed"; }
   sync "$BACKUP_DIR" 2>/dev/null || true
   echo "exported '$cn' ($(jq length "$work/people.json") people) -> $out ($(du -h "$out" | cut -f1))"
-  push_bundle "$out"
+  push_bundle "$out" || exit 1
 }
 
 # One of castle's own tasks, in a tenant's running castle. Without a task name

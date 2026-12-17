@@ -126,15 +126,23 @@ flowchart LR
     ctl["castlectl status, every five minutes"]
     file[("status.json")]
     account["account castle-status: prints the file, nothing else"]
+    backup["castlectl backup, every night"]
+    newest[("the newest backup, encrypted")]
+    reader["account castle-bundle: prints the file, nothing else"]
   end
   subgraph own["The operator's machine"]
     overview["overview.py"]
     page["one static page"]
+    bundles["bundles.py, once a day"]
+    kept[("the newest thirty, which it cannot read")]
   end
   app -->|"summary: ids, counts, times"| ctl
   engine --> ctl --> file --> account
+  backup --> newest --> reader
   overview -->|"ssh: pinned host key, a key for that account"| account
+  bundles -->|"ssh: the same host key, a key of its own"| reader
   overview --> page
+  bundles --> kept
   page -.->|"links"| portal(["a client's portal, signing in as always"])
 ```
 
@@ -147,6 +155,13 @@ host's disk and timers. No name, title or text is in that document, and none
 is read to make it. Nothing listens for the overview: it asks, each host on its
 own, and only reads ([`deploy/compose/docs/status.md`](../deploy/compose/docs/status.md),
 [`deploy/overview/README.md`](../deploy/overview/README.md)).
+
+A host can also put its newest backup where a second account prints it, and
+the same machine then fetches it once a day, with a key of its own, and keeps
+the newest thirty. The host pushes nothing and holds no way into anything. A
+bundle is encrypted to a key that is on neither machine: what is fetched is
+kept and never opened
+([`deploy/compose/docs/backup-and-upgrade.md`](../deploy/compose/docs/backup-and-upgrade.md)).
 
 ## Security model
 
@@ -208,6 +223,8 @@ images; which codenames belong to clients; credentials and sessions.
 | A stolen backup | bundles are encrypted on the host to a public key whose private half is kept elsewhere |
 | An instance serving with a broken configuration | the settings are parsed strictly at start, `DATABASE_URL` and `JWT_SECRET` have no default, proxy mode does not start without its proxy's secret, and a logo that cannot be served stops the start |
 | A stolen status key | it reads one host's status and does nothing else there: the account runs one command whatever is asked, without terminal, forwarding or an environment of the other side's choosing, a connection that asks for nothing is closed, and all its connections together are held to a dozen processes. The status says which codenames are tenants and how much goes on in them, and carries no name, title or text. Deleting the key's line on the host ends it |
+| A stolen key for the backups | it fetches one host's newest backup and does nothing else there, held as the status key is. The bundle is encrypted to a key that is on neither that host nor the machine that fetches |
+| A host that sends something else as its backup | what comes is kept as a file and never opened: it has to begin as an age file does, is read up to eight gigabytes and for an hour, and each host's bundles have a directory of their own. A host that is taken over can fill the room it is given, and after as many days as bundles are kept the ones from before are gone from that machine |
 | A host that lies to the overview | it lies about itself alone: every host is asked on its own, an answer is read up to a megabyte and shown only if every field is what a status has there, links are built from a codename and the domain the overview was configured with, and a status older than fifteen minutes is shown as old. Why a host gave no status is what ssh reported, which a host that is spoken to can influence: every such host is one to look at |
 | A client's text reaching the overview | none is read for it: a summary is ids, counts, times and words from a fixed list, the host drops one that has anything else in it, and the page has no script and a policy under which it loads nothing |
 | A tampered dependency or image | lockfiles; `cargo audit`, `npm audit`, Trivy, Semgrep and TruffleHog on every pull request and weekly; CI builds the image with provenance and an SBOM; `castlectl upgrade` resolves the image to a digest once, so every instance runs the same build |
@@ -218,6 +235,7 @@ images; which codenames belong to clients; credentials and sessions.
   in that deployment.
 - Tenants are separated by containers and networks on one kernel, not by
   virtual machines.
-- One host is one copy of everything. The backups are what survives it.
+- One host is one copy of everything. The backups are what survives it, once
+  they are somewhere else: pushed by the host, or fetched from it.
 - The overview shows what each host says about itself. A host that is taken
   over can say that all is well.

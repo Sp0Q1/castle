@@ -1,0 +1,12 @@
+[Unit]
+Description=Castle: fetch each server's newest backup, once a day
+Documentation=https://github.com/Sp0Q1/castle/blob/main/deploy/overview/README.md
+
+[Timer]
+# After the servers have written theirs (03:30 and up to half an hour, their
+# time). A day this machine was off is caught up when it is on again.
+OnCalendar=*-*-* 08:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

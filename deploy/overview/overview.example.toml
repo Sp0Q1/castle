@@ -15,3 +15,11 @@ base_domain = "tenants.example.com"   # BASE_DOMAIN of that server: links go to 
 # so, and it stays on this machine.
 [servers.clients]
 amber = "Example BV"
+
+# That server's newest backup, fetched by bundles.py and kept on this machine.
+# Leave the table out for a server whose backups you keep another way.
+[servers.bundles]
+user = "castle-bundle"                # the account that can print the newest backup and do nothing else
+key = "/home/overview/.ssh/castle-bundle"
+directory = "/home/overview/castle-backups"   # a directory for this server alone
+keep = 30                             # the newest so many stay
