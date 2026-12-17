@@ -7,7 +7,7 @@ use castle::app::App;
 use loco_rs::testing::prelude::*;
 use serial_test::serial;
 
-use super::authz::fresh_db;
+use super::authz::{fresh_db, Env};
 
 /// A logo an operator would not use, but a file a browser must not run.
 const SVG: &str = r#"<?xml version="1.0"?>
@@ -15,8 +15,11 @@ const SVG: &str = r#"<?xml version="1.0"?>
 const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
 
 /// Points the next boot at a logo file with this content. Dropped, later boots
-/// have none, even if the test panicked.
-struct Logo(PathBuf);
+/// have the logo they had before, or none, even if the test panicked.
+struct Logo {
+    path: PathBuf,
+    _named: Env,
+}
 
 impl Logo {
     fn containing(content: &[u8]) -> Self {
@@ -24,15 +27,17 @@ impl Logo {
         std::fs::create_dir_all(dir).expect("create logo dir");
         let path = dir.join("logo");
         std::fs::write(&path, content).expect("write logo");
-        std::env::set_var("CASTLE_LOGO", &path);
-        Self(path)
+        let named = Env::set(&[("CASTLE_LOGO", path.to_str().expect("a path in UTF-8"))]);
+        Self {
+            path,
+            _named: named,
+        }
     }
 }
 
 impl Drop for Logo {
     fn drop(&mut self) {
-        std::env::remove_var("CASTLE_LOGO");
-        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 
@@ -55,7 +60,7 @@ async fn without_a_logo_the_portal_keeps_its_own_brand() {
 async fn a_logo_is_announced_and_served_as_an_image_and_nothing_else() {
     fresh_db();
     let logo = Logo::containing(SVG.as_bytes());
-    let path = logo.0.clone();
+    let path = logo.path.clone();
     request::<App, _, _>(|request, _ctx| async move {
         let about: serde_json::Value = request.get("/api/auth/mode").await.json();
         assert_eq!(about["logo"], "/api/brand/logo");

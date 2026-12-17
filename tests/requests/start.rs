@@ -14,26 +14,15 @@ use loco_rs::{
 use migration::Migrator;
 use serial_test::serial;
 
-use super::authz::fresh_db;
+use super::authz::{fresh_db, Env};
 
 /// Starts the way `castle-cli start` does, with these variables set meanwhile.
 async fn start_with(vars: &[(&str, &str)]) -> loco_rs::Result<()> {
-    for (name, value) in vars {
-        std::env::set_var(name, value);
-    }
-    let config = App::load_config(&Environment::Test).await;
-    let started = match config {
-        Ok(config) => {
-            create_app::<App, Migrator>(StartMode::ServerOnly, &Environment::Test, config)
-                .await
-                .map(|_| ())
-        }
-        Err(e) => Err(e),
-    };
-    for (name, _) in vars {
-        std::env::remove_var(name);
-    }
-    started
+    let _meanwhile = Env::set(vars);
+    let config = App::load_config(&Environment::Test).await?;
+    create_app::<App, Migrator>(StartMode::ServerOnly, &Environment::Test, config)
+        .await
+        .map(|_| ())
 }
 
 #[tokio::test]
@@ -82,14 +71,11 @@ async fn proxy_mode_without_its_secret_stops_the_start() {
 #[serial]
 async fn the_configuration_reads_the_secret_character_for_character() {
     let secret = r##" it's "a" #secret: \n {with} [everything], & a trailing space "##;
-    let vars = [
+    let meanwhile = Env::set(&[
         ("CASTLE_PROXY_SECRET", secret),
         ("DATABASE_URL", "postgres://nobody@localhost/none"),
         ("JWT_SECRET", "bm90LWEtc2VjcmV0"),
-    ];
-    for (name, value) in vars {
-        std::env::set_var(name, value);
-    }
+    ]);
     let read: Vec<_> = [Environment::Test, Environment::Production]
         .iter()
         .map(|environment| {
@@ -100,9 +86,7 @@ async fn the_configuration_reads_the_secret_character_for_character() {
                 .secret
         })
         .collect();
-    for (name, _) in vars {
-        std::env::remove_var(name);
-    }
+    drop(meanwhile);
     for (secret_read, file) in read.iter().zip(["test.yaml", "production.yaml"]) {
         let same = secret_read
             .as_ref()
