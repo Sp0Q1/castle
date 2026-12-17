@@ -1,11 +1,12 @@
 import {
+  data,
   type LoaderFunctionArgs,
   type NavigateFunction,
   redirect,
   redirectDocument,
   useRouteLoaderData,
 } from "react-router-dom";
-import { ApiError, api, setAuthToken } from "../api/client";
+import { ApiError, api, errorMessage, setAuthToken } from "../api/client";
 import type { AuthMode, CurrentUser } from "../api/types";
 
 // jwt (dev) mode only — production runs proxy mode, where the session is an
@@ -23,16 +24,56 @@ let logo: string | null = null;
 /** The deployment's own logo, when it has one; otherwise the built-in brand is shown. */
 export const brandLogo = (): string | null => logo;
 
-/** Resolves the server's auth mode and restores a jwt session. Call once, before routing. */
-export async function initAuth(): Promise<AuthMode> {
-  // Unknown (API unreachable): behave like jwt and show the local form.
+/**
+ * Resolves the server's auth mode and restores a jwt session. Call once, before
+ * routing. `null` when the server did not say: the mode decides which pages
+ * exist, the sign-in form among them, so it is not guessed.
+ */
+export async function initAuth(): Promise<AuthMode | null> {
   const about = await api.about().catch(() => null);
-  mode = about?.mode ?? "jwt";
-  logo = about?.logo ?? null;
+  if (!about) {
+    return null;
+  }
+  mode = about.mode;
+  logo = about.logo ?? null;
   if (mode === "jwt") {
     setAuthToken(sessionStorage.getItem(TOKEN_KEY));
   }
   return mode;
+}
+
+/** Whether a failure is the proxy saying that the session has ended. */
+export function sessionEnded(err: unknown): boolean {
+  return mode === "proxy" && err instanceof ApiError && err.status === 401;
+}
+
+/** Where the proxy signs a person in, to arrive at `path` afterwards. */
+export function signInAt(path: string): string {
+  return `/oauth2/sign_in?rd=${encodeURIComponent(path)}`;
+}
+
+/** What an action that failed hands to its page. */
+export interface Failure {
+  error: string;
+  /** The session has ended: the page offers the way back in. */
+  signIn: boolean;
+}
+
+/**
+ * The answer of an action that failed. Its status keeps the router from
+ * loading the page again, so what was typed stays where it is.
+ */
+export function failed(err: unknown, fallback: string) {
+  const signIn = sessionEnded(err);
+  return data<Failure>(
+    {
+      error: signIn
+        ? "Your session has ended. What you wrote is still here: sign in again, then send it once more."
+        : errorMessage(err, fallback),
+      signIn,
+    },
+    { status: err instanceof ApiError && err.status >= 400 ? err.status : 500 },
+  );
 }
 
 function storeToken(token: string | null): void {
@@ -70,15 +111,16 @@ export async function requireUser({
   try {
     return await api.currentUser();
   } catch (err) {
-    // Signed in but refused (a disabled account). Signing in again would only
-    // land back here, so let the route's error element say why instead.
-    if (err instanceof ApiError && err.status === 403) {
+    // Only "not signed in" leads to signing in. Signed in but refused (a
+    // disabled account), or a server that fails: signing in again would only
+    // land back here, for as long as that lasts, so the route's error element
+    // says what it is instead.
+    if (!(err instanceof ApiError) || err.status !== 401) {
       throw err;
     }
     if (mode === "proxy") {
       const { pathname, search } = new URL(request.url);
-      const rd = encodeURIComponent(pathname + search);
-      throw redirectDocument(`/oauth2/sign_in?rd=${rd}`);
+      throw redirectDocument(signInAt(pathname + search));
     }
     storeToken(null); // whatever was there is stale
     throw redirect("/login");

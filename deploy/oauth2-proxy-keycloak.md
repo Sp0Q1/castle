@@ -162,6 +162,11 @@ holds.
   (`Sec-Fetch-Site: same-origin`, or the portal's own `Origin` from a browser
   that does not send that header). A link from elsewhere opens the portal; a
   form on another site changes nothing in it.
+- The portal's pages ask for data saying that they want JSON
+  (`Accept: application/json`). To such a request the proxy answers 401 once
+  the session has ended, where a request for a page is sent to the sign-in.
+  The page then says that the session has ended, keeps what was typed and
+  offers the sign-in in another tab.
 
 ## Settings
 

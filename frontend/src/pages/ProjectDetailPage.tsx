@@ -5,7 +5,7 @@ import {
   useFetcher,
   useLoaderData,
 } from "react-router-dom";
-import { api, errorMessage } from "../api/client";
+import { api } from "../api/client";
 import {
   type Finding,
   type Member,
@@ -13,7 +13,8 @@ import {
   SEVERITIES,
   type UserSummary,
 } from "../api/types";
-import { useUser } from "../auth/session";
+import { type Failure, failed, useUser } from "../auth/session";
+import { ActionError } from "../components/ActionError";
 import { Breadcrumbs } from "../components/Breadcrumbs";
 import {
   FindingFields,
@@ -86,14 +87,14 @@ export async function action({ params, request }: ActionFunctionArgs) {
         await api.createFinding(id, findingParams(form));
     }
   } catch (err) {
-    return { error: errorMessage(err, "Failed to save") };
+    return failed(err, "Failed to save");
   }
   return null;
 }
 
 /** One member of the project; management can change their capacity or remove them. */
 function MemberRow({ member, manage }: { member: Member; manage: boolean }) {
-  const change = useFetcher<{ error: string }>();
+  const change = useFetcher<Failure>();
   const busy = change.state !== "idle";
   const other = member.role === "staff" ? "client" : "staff";
 
@@ -159,7 +160,7 @@ function MemberRow({ member, manage }: { member: Member; manage: boolean }) {
             </button>
           </change.Form>
         )}
-        {change.data?.error && <div className="alert">{change.data.error}</div>}
+        <ActionError of={change.data} />
       </div>
       <span className={`badge role-${member.role}`}>{member.role}</span>
     </li>
@@ -169,8 +170,8 @@ function MemberRow({ member, manage }: { member: Member; manage: boolean }) {
 function ProjectDetailPage() {
   const { project, managers, members, findings } = useLoaderData<Data>();
   const user = useUser();
-  const newFinding = useFetcher<{ error: string }>();
-  const onboard = useFetcher<{ error: string }>();
+  const newFinding = useFetcher<Failure>();
+  const onboard = useFetcher<Failure>();
 
   const isManager = user.role === "manager";
   const canWriteFindings = project.access === "staff";
@@ -256,9 +257,7 @@ function ProjectDetailPage() {
             >
               <h3>New finding</h3>
               <FindingFields types={findingTypes(findings)} />
-              {newFinding.data?.error && (
-                <div className="alert">{newFinding.data.error}</div>
-              )}
+              <ActionError of={newFinding.data} />
               <button
                 type="submit"
                 name="intent"
@@ -309,9 +308,7 @@ function ProjectDetailPage() {
                   <option value="client">client</option>
                 </select>
               </label>
-              {onboard.data?.error && (
-                <div className="alert">{onboard.data.error}</div>
-              )}
+              <ActionError of={onboard.data} />
               <button
                 type="submit"
                 name="intent"

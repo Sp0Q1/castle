@@ -23,6 +23,10 @@ export class ApiError extends Error {
   }
 }
 
+/** What a page says when no answer came, or one from in front of the portal. */
+export const NO_ANSWER =
+  "The portal does not answer just now. Try again in a moment.";
+
 /** Both `catch` bindings and route errors are `unknown`, and both end up on screen. */
 export function errorMessage(err: unknown, fallback = "Something went wrong") {
   return err instanceof Error ? err.message : fallback;
@@ -43,8 +47,15 @@ type Options = Omit<RequestInit, "headers"> & {
 
 // Attaches the bearer token (jwt mode — in proxy mode identity rides on the
 // headers oauth2-proxy sets) and turns any non-2xx into an ApiError.
+//
+// Every request says it wants JSON. The proxy in front then answers one that
+// has no session with 401, which a page can tell from a failure, and not with
+// a redirect to the sign-in page, which it cannot follow.
 async function send(url: string, options: Options = {}): Promise<Response> {
-  const headers: Record<string, string> = { ...options.headers };
+  const headers: Record<string, string> = {
+    accept: "application/json",
+    ...options.headers,
+  };
   if (authToken) {
     headers.authorization = `Bearer ${authToken}`;
   }
@@ -52,12 +63,18 @@ async function send(url: string, options: Options = {}): Promise<Response> {
     ...options,
     headers,
     credentials: "same-origin",
+  }).catch(() => {
+    throw new ApiError(0, NO_ANSWER);
   });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
+    const gateway = res.status >= 502 && res.status <= 504;
     throw new ApiError(
       res.status,
-      body?.description || body?.error || res.statusText || "Request failed",
+      body?.description ||
+        body?.error ||
+        (gateway ? NO_ANSWER : res.statusText) ||
+        "Request failed",
     );
   }
   return res;
@@ -191,5 +208,8 @@ export const api = {
    * here — with the header in jwt mode, with the session cookie in proxy mode —
    * and rendered from an object URL (the CSP allows `img-src blob:`).
    */
-  fetchUpload: async (path: string): Promise<Blob> => (await send(path)).blob(),
+  fetchUpload: async (path: string): Promise<Blob> =>
+    (
+      await send(path, { headers: { accept: "image/*, application/json" } })
+    ).blob(),
 };

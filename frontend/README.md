@@ -21,6 +21,7 @@ is role-aware (managers, staff, clients see different actions).
 - `Mermaid` — renders one diagram (lazy-imports mermaid, initializes once)
 - `PieChart` — inline-SVG pie for the type/severity breakdowns
 - `TypeInput` — one-line type field with a datalist of the project's existing types
+- `ActionError` — what a save or a comment said when it failed; when the session has ended, the way back in, with what was typed still on the page
 
 Pages are route `lazy` modules, so the heavy editor/mermaid chunks (and each
 page's own data loading) only download when you open them.
@@ -34,7 +35,7 @@ src/
   api/
     types.ts             TS types mirroring the API responses
     client.ts            fetch wrapper (attaches the JWT) + typed endpoints
-  auth/session.ts        auth mode + logo, token storage, sign-in and sign-out, the root loader
+  auth/session.ts        auth mode + logo, token storage, sign-in and sign-out, the root loader, what a failed action answers
   App.tsx                route tree, header, error element
   pages/                 each exports Component + loader/action
     LoginPage.tsx  RegisterPage.tsx   (jwt mode only)
