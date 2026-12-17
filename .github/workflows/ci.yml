@@ -134,7 +134,7 @@ jobs:
         run: cargo test --locked --all-features
 
   frontend:
-    name: Frontend (biome, tsc, build)
+    name: Frontend (biome, tsc, tests, build)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -156,6 +156,12 @@ jobs:
 
       - name: Typecheck
         run: npx tsc --noEmit
+
+      # What of a text the pages hand on to mermaid and to the highlighter:
+      # mermaid itself is asked what it read. A run that does not end is ended
+      # as a failure.
+      - name: Tests
+        run: timeout --kill-after=30 600 npm test
 
       - name: Build
         run: npm run build

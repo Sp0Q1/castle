@@ -1,7 +1,12 @@
 import MDEditor from "@uiw/react-md-editor";
 import { type ClipboardEvent, type DragEvent, useState } from "react";
 import { api, errorMessage } from "../api/client";
-import { markdownComponents, safeRehypePlugins } from "./Markdown";
+import {
+  markdownComponents,
+  Shown,
+  safeRehypePlugins,
+  safeRemarkPlugins,
+} from "./Markdown";
 
 interface Props {
   /** Field name: the markdown is submitted through a hidden input. */
@@ -86,24 +91,42 @@ export function MarkdownField({
   return (
     <div data-color-mode="dark" className="md-field">
       <input type="hidden" name={name} value={value} />
-      <MDEditor
-        value={value}
-        height={height}
-        preview="edit"
-        onChange={(v) => setValue(v ?? "")}
-        previewOptions={{
-          components: markdownComponents,
-          rehypePlugins: safeRehypePlugins,
-        }}
-        textareaProps={{
-          placeholder:
-            placeholder ??
-            "Markdown supported — drag or paste an image to upload",
-          onDrop,
-          onDragOver: (e) => e.preventDefault(),
-          onPaste,
-        }}
-      />
+      {/* A text the preview cannot show is still the writer's: it stays in a
+          plain field, to be changed or sent as it is. */}
+      <Shown
+        otherwise={
+          <>
+            <textarea
+              style={{ height }}
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+            />
+            <div className="md-hint">
+              The preview could not show this text. It is kept here as it is.
+            </div>
+          </>
+        }
+      >
+        <MDEditor
+          value={value}
+          height={height}
+          preview="edit"
+          onChange={(v) => setValue(v ?? "")}
+          previewOptions={{
+            components: markdownComponents,
+            rehypePlugins: safeRehypePlugins,
+            remarkPlugins: safeRemarkPlugins,
+          }}
+          textareaProps={{
+            placeholder:
+              placeholder ??
+              "Markdown supported — drag or paste an image to upload",
+            onDrop,
+            onDragOver: (e) => e.preventDefault(),
+            onPaste,
+          }}
+        />
+      </Shown>
       {uploading && <div className="md-hint">Uploading image…</div>}
       {error && <div className="alert">{error}</div>}
     </div>

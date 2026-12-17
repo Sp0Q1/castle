@@ -12,13 +12,17 @@ is role-aware (managers, staff, clients see different actions).
 - **mermaid** — diagram rendering for ```mermaid fenced code blocks (lazy-loaded)
 - **TypeScript** (type-checked with `npx tsc --noEmit`)
 - **Biome** (`npm run lint`)
+- **Tests** (`npm test`, Node's own runner): what of a text is handed on to
+  mermaid and to the highlighter. mermaid itself is asked what it read.
 
 ## Notable components (`src/components/`)
 
-- `MarkdownField` — the editor, with drag-and-drop / paste image upload (`POST /api/uploads`)
+- `MarkdownField` — the editor, with drag-and-drop / paste image upload (`POST /api/uploads`); a text its preview cannot show is kept in a plain field
 - `FindingFields` — the finding form fields, shared by the new-finding and edit forms
-- `Markdown` — read-only renderer (GFM + mermaid via a custom `code` component); an image is shown only when it is an upload
+- `Markdown` — read-only renderer (GFM + mermaid via a custom `code` component); an image is shown only when it is an upload, and a text that cannot be shown takes only itself off the page
 - `Mermaid` — renders one diagram (lazy-imports mermaid, initializes once)
+- `diagramText` — which diagrams are drawn: one that carries settings or a node's data of its own is not
+- `lineMarks` — what is read behind a code block's language: a short list of lines to mark
 - `PieChart` — inline-SVG pie for the type/severity breakdowns
 - `TypeInput` — one-line type field with a datalist of the project's existing types
 

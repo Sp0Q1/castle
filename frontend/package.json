@@ -7,6 +7,7 @@
     "dev": "rsbuild dev --open",
     "build": "rsbuild build",
     "lint": "biome check src/",
+    "test": "node --test \"src/**/*.test.mjs\"",
     "preview": "rsbuild preview"
   },
   "dependencies": {

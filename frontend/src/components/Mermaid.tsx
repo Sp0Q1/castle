@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { errorMessage } from "../api/client";
+import { notDrawn } from "./diagramText";
 
 // Lazy-load mermaid (it is large) and initialize it once, so it lands in a
 // separate chunk fetched only when a diagram is actually rendered.
@@ -72,7 +73,12 @@ export function Mermaid({ code }: { code: string }) {
   const host = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const refused = notDrawn(code);
+
   useEffect(() => {
+    if (refused) {
+      return;
+    }
     let active = true;
     counter += 1;
     const id = `mermaid-${counter}`;
@@ -94,10 +100,10 @@ export function Mermaid({ code }: { code: string }) {
     return () => {
       active = false;
     };
-  }, [code]);
+  }, [code, refused]);
 
-  if (error) {
-    return <pre className="mermaid-error">{error}</pre>;
+  if (refused || error) {
+    return <pre className="mermaid-error">{refused ?? error}</pre>;
   }
   // The sanitized SVG is attached via the ref above — no raw HTML injection.
   return <div className="mermaid-diagram" ref={host} />;
