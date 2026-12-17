@@ -163,11 +163,6 @@ jobs:
   overview:
     name: Overview (python, jq)
     runs-on: ubuntu-latest
-    # The tests take under a minute. Some of their stand-ins for ssh never
-    # end, so that no test's verdict rests on how long something took; a
-    # program that came to wait for one would wait without end, and this
-    # ends the job as failed instead.
-    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The overview is the standard library and nothing else, so the runner's
@@ -184,7 +179,11 @@ jobs:
           jq --version
           bash --version | head -n 1
           openssl version
-          python3 -m unittest discover -s deploy/overview
+          # The tests take under a minute. Some of their stand-ins for ssh
+          # never end, so that no test's verdict rests on how long something
+          # took; a program that came to wait for one would wait without end.
+          # `timeout` ends such a run as a failure, which is what it is.
+          timeout --kill-after=30 900 python3 -m unittest discover -s deploy/overview
 
   actionlint:
     name: Workflow lint
