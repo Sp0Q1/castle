@@ -342,12 +342,15 @@ pub async fn remove(
 
     // Comments are removed explicitly rather than by ON DELETE CASCADE: SQLite
     // cannot alter a constraint in place, so declaring one now would rebuild the
-    // table and leave migrated deployments differing from fresh ones.
+    // table and leave migrated deployments differing from fresh ones. The
+    // finding goes with its comments or not at all.
+    let both = ctx.db.begin().await?;
     comments::Entity::delete_many()
         .filter(comments::Column::FindingId.eq(finding.id))
-        .exec(&ctx.db)
+        .exec(&both)
         .await?;
-    finding.delete(&ctx.db).await?;
+    finding.delete(&both).await?;
+    both.commit().await?;
     format::empty()
 }
 
