@@ -395,6 +395,26 @@ no_direct_grants() {
   [[ -z "$left" ]] || { echo "keycloak-realm.sh: realm ${realm}: still takes a password at the token endpoint: ${left}" >&2; exit 1; }
 }
 
+# The portal's client has the scopes its proxy asks for, and no optional
+# ones: a sign-in carries what the proxy asked for and nothing else, and the
+# session it gives is one the realm's limits end. Keycloak hands every new
+# client the realm's optional scopes, so they are taken off it. What counts
+# is what Keycloak holds afterwards: no optional scope on the client.
+no_optional_scopes() {
+  local found client scope left
+  found="$(kc "/clients" -G --data-urlencode "clientId=castle")" \
+    || { echo "keycloak-realm.sh: Keycloak did not answer for realm ${realm}" >&2; exit 1; }
+  client="$(jq -er '.[0].id | strings | select(test("\\A[0-9a-f-]{36}\\z"))' <<<"$found" 2>/dev/null)" \
+    || { echo "keycloak-realm.sh: no castle client in realm ${realm}" >&2; exit 1; }
+  while read -r scope; do
+    kc "/clients/${client}/optional-client-scopes/${scope}" -o /dev/null -X DELETE || true
+  done < <(kc "/clients/${client}/optional-client-scopes" | jq -r '.[].id | strings | select(test("\\A[0-9a-f-]{36}\\z"))')
+  left="$(kc "/clients/${client}/optional-client-scopes" | jq -er 'if type == "array" then length else error("no list") end' 2>/dev/null)" \
+    || { echo "keycloak-realm.sh: Keycloak did not give the optional scopes of realm ${realm}" >&2; exit 1; }
+  [[ "$left" == 0 ]] \
+    || { echo "keycloak-realm.sh: realm ${realm}: the client still has ${left} optional scope(s)" >&2; exit 1; }
+}
+
 # The account castlectl signs in to Keycloak with: a client of the master
 # realm that has a secret and no browser sign-in, whose service account holds
 # the admin role and whose tokens are issued for the admin API. It is made, or
@@ -443,8 +463,8 @@ await() {
 
 case "$cmd" in
   render) render ;;
-  create) create; no_direct_grants ;;
-  update) update; no_direct_grants ;;
+  create) create; no_direct_grants; no_optional_scopes ;;
+  update) update; no_direct_grants; no_optional_scopes ;;
   service-account) service_account ;;
   delete) delete ;;
   people) people ;;
