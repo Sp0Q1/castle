@@ -48,6 +48,8 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # The Postgres major is written in three places: the service above, which
       # the tests run on, the tenant template, which is castle's own database,
@@ -147,6 +149,8 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -177,6 +181,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # The overview is the standard library and nothing else, so the runner's
       # own python3 runs it. The tests put every summary in the fixtures to
       # deploy/compose/summary.jq as well, with the runner's jq: the host's
@@ -202,6 +208,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # Catches the classic mistakes in these files themselves: bad `runs-on`,
       # untrusted `${{ github.event.* }}` interpolation into `run:`, typo'd
       # contexts.

@@ -6,7 +6,9 @@ name: Release image
 #
 # Triggers:
 #   push to main   -> ghcr.io/<owner>/castle:main and :sha-<short>
-#   tag v*         -> :<version> and :latest   (the refs a real deploy pins to)
+#   tag v*         -> :<version> and :latest   (the refs a real deploy pins to),
+#                     when the tagged commit is a commit of main
+#   by hand        -> as a push to main, and on main only
 #
 # Each build carries SLSA provenance + an SBOM attestation (embedded by buildx
 # into the image index, so `packages: write` alone covers it — no GitHub
@@ -43,6 +45,23 @@ jobs:
       packages: write # push to ghcr (provenance + SBOM are embedded here too)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # All of it: the step below asks whether this commit is on main.
+          fetch-depth: 0
+
+      # What is published is what is on main: a push to main, a version tag on
+      # a commit of main, or a run started by hand on main. A tag on another
+      # commit, or a run started by hand on another branch, publishes nothing.
+      - name: Only what is on main is published
+        run: |
+          set -euo pipefail
+          case "$GITHUB_REF" in
+            refs/heads/main | refs/tags/v*) ;;
+            *) echo "::error::$GITHUB_REF is neither main nor a version tag"; exit 1 ;;
+          esac
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "::error::$GITHUB_SHA is not a commit of main"; exit 1; }
 
       - uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
 
@@ -83,16 +102,13 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          # Reuse the dependency layer cache the scan job populates, so a publish
-          # is a fast source-only rebuild rather than a full dependency compile.
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          # ...except the runtime stage, which is always rebuilt. It is cheap (apt
-          # and a few COPYs) and it is where `apt-get upgrade` applies Debian's
-          # security fixes. Served from cache, that layer stays frozen on the day
-          # the cache was written, and the image is published with whatever was
-          # current then while the Dockerfile says it upgrades on every build.
-          no-cache-filters: runtime
+          # Built from the commit and the pinned base images, and from nothing
+          # that an earlier run left behind: a layer cache is written by every
+          # job of every run on main, the scanners' among them, and what is
+          # published is not to depend on any of them. It also means that
+          # `apt-get upgrade` in the runtime stage is run at every build, as
+          # the Dockerfile says. The price is a full compile, some minutes.
+          no-cache: true
           # provenance + sbom become attestations embedded in the image index.
           provenance: true
           sbom: true
@@ -107,12 +123,15 @@ jobs:
           output-file: castle-sbom.spdx.json
 
       - name: Report what was published
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           {
             echo "### Published"
             echo '```'
-            echo "${{ steps.meta.outputs.tags }}"
-            echo "digest: ${{ steps.build.outputs.digest }}"
+            echo "$TAGS"
+            echo "digest: $DIGEST"
             echo '```'
             echo "Provenance + SBOM attested. Pin deploys to the digest above."
           } >> "$GITHUB_STEP_SUMMARY"
