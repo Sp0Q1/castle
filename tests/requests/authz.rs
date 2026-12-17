@@ -492,6 +492,74 @@ async fn an_unknown_severity_is_rejected() {
     .await;
 }
 
+/// Whom a manager puts on a project is an address, and a person is on a
+/// project once. Anything else is refused by name, and leaves no account and
+/// no membership behind.
+#[tokio::test]
+#[serial]
+async fn onboarding_takes_an_address_and_a_person_once() {
+    fresh_db();
+    request::<App, _, _>(|request, ctx| async move {
+        let f = seed(&ctx).await;
+        let (h, v) = bearer(&f.manager_token);
+        let members = format!("/api/projects/{}/members", f.project_id);
+        let onboard = |who: &'static str| {
+            request
+                .post(&members)
+                .add_header(h, &v)
+                .json(&serde_json::json!({ "user_email": who, "role": "client" }))
+        };
+        let accounts = || async { users::Entity::find().count(&ctx.db).await.expect("count") };
+        let memberships = || async {
+            project_members::Entity::find()
+                .count(&ctx.db)
+                .await
+                .expect("count")
+        };
+        let (accounts_before, memberships_before) = (accounts().await, memberships().await);
+
+        for not_an_address in [
+            "newcomer",
+            "@test.com",
+            "new comer@test.com",
+            "newcomer@test.com.",
+            "newcomer@test.com\r\nbcc: other@test.com",
+            "<script>alert(1)</script>@test.com",
+        ] {
+            let refused = onboard(not_an_address).await;
+            assert_eq!(refused.status_code(), 400, "{not_an_address:?}");
+            assert!(
+                refused.text().contains("not an address"),
+                "{not_an_address:?}: {}",
+                refused.text()
+            );
+        }
+        assert_eq!(accounts().await, accounts_before, "an account was made");
+        assert_eq!(memberships().await, memberships_before);
+
+        // An address is taken as a person types it, and is theirs in lower case.
+        let added = onboard("  Newcomer@Test.com ").await;
+        assert_eq!(added.status_code(), 200);
+        let added: serde_json::Value = added.json();
+        assert_eq!(added["user"]["email"], "newcomer@test.com");
+        assert_eq!(accounts().await, accounts_before + 1);
+
+        // Once: the second time is refused by name, however it is written.
+        for again in ["newcomer@test.com", "NEWCOMER@TEST.COM", "client@test.com"] {
+            let refused = onboard(again).await;
+            assert_eq!(refused.status_code(), 400, "{again}");
+            assert!(
+                refused.text().contains("already a member"),
+                "{again}: {}",
+                refused.text()
+            );
+        }
+        assert_eq!(accounts().await, accounts_before + 1);
+        assert_eq!(memberships().await, memberships_before + 1);
+    })
+    .await;
+}
+
 /// Onboarding grants staff or client capacity only. "manager" is not a value the
 /// endpoint can accept, so a manager cannot be minted through it.
 #[tokio::test]

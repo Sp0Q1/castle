@@ -9,6 +9,7 @@
 //! from one. `managers` lists them next to the members, so a project shows
 //! everyone who can open it.
 use loco_rs::prelude::*;
+use sea_orm::SqlErr;
 use serde::{Deserialize, Serialize};
 
 use super::access;
@@ -142,27 +143,41 @@ pub async fn onboard(
 
     validation::required_text("user_email", &params.user_email, MAX_EMAIL)?;
     let role = MemberRole::parse(&params.role).map_err(Error::BadRequest)?;
+    // Typed by a person: the spaces around an address are not part of it.
+    let Some(email) = validation::address(params.user_email.trim()) else {
+        return bad_request("user_email is not an address");
+    };
 
     // Create an "invited" placeholder if the user has not signed in yet; it is
     // reconciled to their real identity on first SSO login (matched by email).
-    let target =
-        users::Model::find_or_invite(&ctx.db, &params.user_email.trim().to_lowercase()).await?;
+    let target = users::Model::find_or_invite(&ctx.db, &email).await?;
     if target.is_manager() {
         return bad_request("a manager already has access to every project");
     }
 
-    if project_members::Model::is_member(&ctx.db, project.id, target.id).await? {
-        return bad_request("that user is already a member of this project");
-    }
-
-    let member = project_members::ActiveModel {
+    // Whether they are on the project already is the database's to say: one
+    // membership per person and project is its rule, and it holds as well for
+    // two requests that come at the same moment.
+    let added = project_members::ActiveModel {
         project_id: Set(project.id),
         user_id: Set(target.id),
         role: Set(role),
         ..Default::default()
     }
     .insert(&ctx.db)
-    .await?;
+    .await;
+    let member = match added {
+        Ok(member) => member,
+        Err(refused)
+            if matches!(
+                refused.sql_err(),
+                Some(SqlErr::UniqueConstraintViolation(_))
+            ) =>
+        {
+            return bad_request("that user is already a member of this project");
+        }
+        Err(other) => return Err(other.into()),
+    };
 
     format::json(MemberResponse::new(&member, &target))
 }

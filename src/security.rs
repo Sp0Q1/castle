@@ -23,11 +23,9 @@ use axum::http::HeaderMap;
 use base64::prelude::{Engine as _, BASE64_STANDARD};
 use loco_rs::prelude::*;
 use serde::Deserialize;
-use validator::ValidateEmail;
 
 use crate::models::_entities::users;
 use crate::models::users::{Recognized, UserRole, UserStatus};
-use crate::validation::MAX_EMAIL;
 
 /// How people sign in. There is no default: a configuration that does not say
 /// is not started.
@@ -314,11 +312,8 @@ impl ProxyIdentity {
             .ok_or(Refusal::NoIdentity)?
             .to_string();
         let email = one(&proxy.email_header)?
-            .ok_or(Refusal::NoIdentity)?
-            .to_lowercase();
-        if email.len() > MAX_EMAIL || !email.validate_email() {
-            return Err(Refusal::NoIdentity);
-        }
+            .and_then(crate::validation::address)
+            .ok_or(Refusal::NoIdentity)?;
         let name = one(&proxy.name_header)?.map(str::to_string);
         let role = one(&proxy.groups_header)?
             .and_then(|groups| proxy.role_of(groups))
