@@ -4,9 +4,10 @@ import {
   useFetcher,
   useLoaderData,
 } from "react-router-dom";
-import { api, errorMessage } from "../api/client";
+import { api } from "../api/client";
 import type { Project } from "../api/types";
-import { useUser } from "../auth/session";
+import { type Failure, failed, useUser } from "../auth/session";
+import { ActionError } from "../components/ActionError";
 
 export function loader(): Promise<Project[]> {
   return api.listProjects();
@@ -20,7 +21,7 @@ export async function action({ request }: ActionFunctionArgs) {
       String(form.get("description")).trim() || null,
     );
   } catch (err) {
-    return { error: errorMessage(err, "Failed to create project") };
+    return failed(err, "Failed to create project");
   }
   return null;
 }
@@ -28,7 +29,7 @@ export async function action({ request }: ActionFunctionArgs) {
 function ProjectsPage() {
   const projects = useLoaderData<Project[]>();
   const isManager = useUser().role === "manager";
-  const fetcher = useFetcher<{ error: string }>();
+  const fetcher = useFetcher<Failure>();
   const busy = fetcher.state !== "idle";
 
   return (
@@ -54,9 +55,7 @@ function ProjectsPage() {
             Description
             <textarea name="description" rows={2} />
           </label>
-          {fetcher.data?.error && (
-            <div className="alert">{fetcher.data.error}</div>
-          )}
+          <ActionError of={fetcher.data} />
           <button type="submit" className="btn btn-primary" disabled={busy}>
             {busy ? "Creating…" : "Create project"}
           </button>

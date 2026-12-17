@@ -4,6 +4,7 @@ import {
   Outlet,
   redirect,
   useLoaderData,
+  useLocation,
   useNavigate,
   useNavigation,
   useRouteError,
@@ -14,6 +15,8 @@ import {
   brandLogo,
   redirectIfSignedIn,
   requireUser,
+  sessionEnded,
+  signInAt,
   signOut,
 } from "./auth/session";
 
@@ -54,7 +57,38 @@ function Layout() {
 
 function RouteError() {
   const error = useRouteError();
+  const { pathname, search } = useLocation();
+  // A page that was asked for after the session ended holds nothing yet, so
+  // the way back in leads straight to it.
+  if (sessionEnded(error)) {
+    return (
+      <div className="alert">
+        Your session has ended.{" "}
+        <a href={signInAt(pathname + search)}>Sign in again</a>
+      </div>
+    );
+  }
   return <div className="alert">{errorMessage(error)}</div>;
+}
+
+/**
+ * A page whose code could not be fetched: the session has ended, or the portal
+ * was upgraded since this tab was opened. Asking for the address anew gets
+ * what is there now, by way of the sign-in when that is needed.
+ */
+function NotLoaded() {
+  const { pathname, search } = useLocation();
+  return (
+    <div className="alert">
+      This page could not be loaded.{" "}
+      <a href={pathname + search}>Load it again</a>
+    </div>
+  );
+}
+
+/** A page's code, or `NotLoaded` in its place when it cannot be fetched. */
+function page<Module>(load: () => Promise<Module>) {
+  return () => load().catch(() => ({ Component: NotLoaded }));
 }
 
 /**
@@ -80,22 +114,22 @@ export function createRouter(mode: AuthMode) {
       children: [
         {
           index: true,
-          lazy: () => import("./pages/ProjectsPage"),
+          lazy: page(() => import("./pages/ProjectsPage")),
           errorElement: <RouteError />,
         },
         {
           path: "projects/:id",
-          lazy: () => import("./pages/ProjectDetailPage"),
+          lazy: page(() => import("./pages/ProjectDetailPage")),
           errorElement: <RouteError />,
         },
         {
           path: "findings/:id",
-          lazy: () => import("./pages/FindingDetailPage"),
+          lazy: page(() => import("./pages/FindingDetailPage")),
           errorElement: <RouteError />,
         },
         {
           path: "people",
-          lazy: () => import("./pages/PeoplePage"),
+          lazy: page(() => import("./pages/PeoplePage")),
           errorElement: <RouteError />,
         },
       ],

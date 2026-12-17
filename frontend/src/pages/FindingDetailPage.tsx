@@ -10,8 +10,10 @@ import {
   useNavigation,
   useSearchParams,
 } from "react-router-dom";
-import { api, errorMessage } from "../api/client";
+import { api } from "../api/client";
 import type { Finding, FindingDetail, Project } from "../api/types";
+import { type Failure, failed } from "../auth/session";
+import { ActionError } from "../components/ActionError";
 import { Breadcrumbs } from "../components/Breadcrumbs";
 import {
   FindingFields,
@@ -69,7 +71,7 @@ export async function action({ params, request }: ActionFunctionArgs) {
         return redirect(`/findings/${id}`);
     }
   } catch (err) {
-    return { error: errorMessage(err, "Failed to save") };
+    return failed(err, "Failed to save");
   }
   return null;
 }
@@ -87,10 +89,10 @@ function FindingDetailPage() {
   const { finding, project, types } = useLoaderData<Data>();
   const [searchParams] = useSearchParams();
   const editing = searchParams.has("edit");
-  const edit = useActionData<{ error: string }>();
+  const edit = useActionData<Failure>();
   const saving = useNavigation().state !== "idle";
-  const actions = useFetcher<{ error: string }>();
-  const composer = useFetcher<{ error: string }>();
+  const actions = useFetcher<Failure>();
+  const composer = useFetcher<Failure>();
 
   const canModify = project?.access === "staff";
   const busy = actions.state !== "idle";
@@ -173,16 +175,14 @@ function FindingDetailPage() {
             )}
           </actions.Form>
         )}
-        {actions.data?.error && (
-          <div className="alert">{actions.data.error}</div>
-        )}
+        <ActionError of={actions.data} />
       </div>
 
       {editing ? (
         <Form className="card" method="post">
           <h3>Edit finding</h3>
           <FindingFields finding={finding} types={types} />
-          {edit?.error && <div className="alert">{edit.error}</div>}
+          <ActionError of={edit} />
           <div className="actions">
             <button type="submit" className="btn btn-primary" disabled={saving}>
               Save changes
@@ -241,9 +241,7 @@ function FindingDetailPage() {
               placeholder="Markdown supported — drag or paste an image"
             />
           </div>
-          {composer.data?.error && (
-            <div className="alert">{composer.data.error}</div>
-          )}
+          <ActionError of={composer.data} />
           <button
             type="submit"
             name="intent"
