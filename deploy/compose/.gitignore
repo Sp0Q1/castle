@@ -1,5 +1,6 @@
 .env
 .instances/
+backups/
 caddy/certs/*
 !caddy/certs/.gitignore
 caddy/sites/*.caddy

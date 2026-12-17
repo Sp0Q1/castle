@@ -111,13 +111,20 @@ render() {
 
   # Hardening notes, since these are the settings a console-built realm gets
   # wrong:
-  #   sslRequired all       — no plaintext login, ever, including on private nets.
+  #   sslRequired all       — Keycloak's strictest setting. It judges a
+  #                           request by the public URL it is told
+  #                           (KC_HOSTNAME), so the proxies' calls inside the
+  #                           server, which are plain http, pass. Nothing
+  #                           reaches Keycloak from outside but through the
+  #                           edge, over TLS.
   #   registrationAllowed   — false: castle is invite-only; a self-service signup
   #                           page on a client's realm would be an open door.
   #   resetPasswordAllowed  — false: recovery goes through the reporting team, so
   #                           an attacker who knows a client address cannot mail
   #                           themselves into the flow.
-  #   verifyEmail           — true: an invite must be proven to reach its owner.
+  #   verifyEmail           — true: an address counts once it is confirmed.
+  #                           No mail is sent from here: the administrator who
+  #                           makes an account confirms its address.
   #   bruteForceProtected   — on, temporary lockout. Permanent lockout would let
   #                           anyone lock a client out of their own report by
   #                           guessing at their address.

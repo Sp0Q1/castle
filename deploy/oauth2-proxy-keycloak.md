@@ -183,10 +183,15 @@ settings:
     logout_url: /oauth2/sign_out?rd=/             # CASTLE_LOGOUT_URL
 ```
 
-If your proxy sends `X-Auth-Request-*` instead of `X-Forwarded-*`, point the
-four header names at those. Each is read when it is sent once. The groups
-header is a comma-separated list of the groups' names, without paths, which is
-what Keycloak's group mapper sends with *Full group path* off.
+The four names are those of headers the proxy in front sets itself, on every
+request it passes on, in place of whatever the browser sent: castle believes
+them. oauth2-proxy as the templates run it does that for the four
+`X-Forwarded-*` names above and for no others, so behind it these are the
+names. Another front that sets its own (`X-Auth-Request-*`, say) can be named
+here when it replaces a browser's headers of those names as well. Each header
+is read when it is sent once. The groups header is a comma-separated list of
+the groups' names, without paths, which is what Keycloak's group mapper sends
+with *Full group path* off.
 
 ## Running it somewhere else
 

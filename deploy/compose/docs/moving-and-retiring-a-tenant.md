@@ -62,3 +62,17 @@ it. The castle on the receiving side has to be the same version or newer.
 
 `import` needs the age identity, as `restore` does. Bring it to the host for the
 import and take it away again.
+
+## What is left of a client afterwards
+
+`demote` leaves nothing of the client in what runs. Their data is still in
+three places, each encrypted to the backup key, until someone removes it:
+
+- the bundle `demote` wrote (`castle-tenant-<codename>-<time>.tar.age` in
+  `BACKUP_DIR`), which nothing prunes;
+- the nightly bundles made while they were a tenant, which go as newer ones
+  come (`BACKUP_KEEP`, 14);
+- the copies of both that were sent off the server, for as long as the place
+  they went to keeps them.
+
+Remove them when the client's data has to be gone.

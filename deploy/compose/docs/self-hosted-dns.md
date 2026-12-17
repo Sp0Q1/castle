@@ -109,9 +109,10 @@ challenge.
 The pool stays pre-issued and CA-untouched by Caddy: every pool vhost pins an
 explicit cert, so `sso` is the only vhost Caddy ever issues for.
 
-A direct-IP hit or a connection with no/unknown SNI is answered with a neutral
-internal-CA cert (`sink.castle.invalid`), never a pool or IdP hostname's cert —
-so scanning the address leaks nothing about the pool.
+A visitor by address, without a name, is answered with a neutral internal-CA
+cert (`sink.castle.invalid`), and one who asks for a name the server does not
+have is given no certificate at all. Neither is ever handed a pool or IdP
+hostname's cert, so scanning the address leaks nothing about the pool.
 
 ## Caveats worth remembering
 
