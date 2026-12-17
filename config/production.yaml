@@ -32,8 +32,11 @@ server:
     # the SPA and all user-generated content with no CSP/nosniff/frame policy.
     #
     # The policy denies everything and then names what the portal uses: its own
-    # scripts, styles, fonts and API, and images from itself or from the object
-    # URLs it makes of uploads. No inline script and no inline handler runs.
+    # scripts, styles, fonts and API. Pictures are named by address: the
+    # deployment's logo and the icon a browser asks for by itself, and besides
+    # those the object URLs the pages make of uploads. So no text, whatever it
+    # holds, has a browser ask the portal for another address as a picture.
+    # No inline script and no inline handler runs.
     # Inline STYLES are allowed for one reason: mermaid writes them into the
     # diagrams it draws. Nothing else in the portal needs them.
     # NOTE: verify diagrams/editor still render after changing this.
@@ -41,7 +44,7 @@ server:
       enable: true
       preset: github
       overrides:
-        Content-Security-Policy: "default-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        Content-Security-Policy: "default-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src <%= get_env(name="HOST", default="http://localhost") %>/api/brand/logo <%= get_env(name="HOST", default="http://localhost") %>/favicon.ico blob:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
         X-Content-Type-Options: "nosniff"
         X-Frame-Options: "DENY"
         Referrer-Policy: "no-referrer"
