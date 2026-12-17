@@ -214,8 +214,15 @@ hostport_of(){ echo "$1.$BASE_DOMAIN${EXTERNAL_PORT:+:$EXTERNAL_PORT}"; }
 realm_of(){ echo "${KC_REALM_PREFIX}$1"; }
 rand(){ openssl rand -base64 "${1:-32}" | tr -d '\n'; }
 proj_of(){ echo "castle-$1"; }
-# The volumes of a codename's project: a tenant's database and uploads.
-volumes_of(){ "$ENGINE" volume ls --format '{{.Name}}' | grep -E "^$(proj_of "$1")_" || true; }
+# The volumes of a codename's project: a tenant's database and uploads. An
+# engine that does not list them is not taken for "none". This is asked inside
+# a `$(...)`, which is all that `die` ends there: the one who asks goes on
+# only on a zero (`... || exit 1`).
+volumes_of(){
+  local all
+  all="$(timeout 20 "$ENGINE" volume ls --format '{{.Name}}')" || die "the engine did not list its volumes"
+  grep -E "^$(proj_of "$1")_" <<<"$all" || true
+}
 mkdir -p "$RUN"
 
 pool_codenames(){ grep -vE '^\s*(#|$)' "$POOL"; }
@@ -228,24 +235,39 @@ pool_codenames(){ grep -vE '^\s*(#|$)' "$POOL"; }
 # secrets and the certs themselves. domains.txt is just dehydrated's INPUT list
 # (what to issue), not a claim about what exists.
 has_cert(){ [[ -f "$CERTS/$(host_of "$1")/fullchain.pem" ]]; }
-# One lookup per container, not a parse of `ps -a`: a listing can come back
-# empty for a moment while an `upgrade` recreates many containers at once, and
-# an empty listing reads as "not there". `container exists` (podman) /
-# `container inspect` (docker) answers 0 or 1 for a single name.
-container_exists(){
-  if [[ "$ENGINE" == *podman ]]; then "$ENGINE" container exists "$1"
-  else "$ENGINE" container inspect "$1" >/dev/null 2>&1; fi
-}
-kind_of(){ # tenant | canary | "" — derived from the engine, not a local file
-  container_exists "castle-$1" && { echo tenant; return; }
-  container_exists "oauth2-proxy-$1" && { echo canary; return; }
-  echo ""
+# What a codename is: a tenant, a canary or neither. It is asked of the engine
+# and never read from a local file, one question for each container (`there`):
+# a listing can come back empty for a moment while an `upgrade` recreates many
+# containers at once.
+#
+# A tenant is a codename with a castle or with data. One whose castle is gone
+# is still a client's: `upgrade` brings it back, `backup` takes it or names it as failed,
+# and nothing takes it for a canary or for a name that is free.
+#
+# An engine that does not answer ends the command: "could not ask" is not
+# "no". That is why the answer goes into a variable of the one who asks and is
+# not printed for a `$(...)`, where `die` would end the question alone.
+kind_of(){ # <codename> <name of the variable that gets tenant, canary or nothing>
+  local -n kind_asked="$2"
+  local data
+  data="$(volumes_of "$1")" || exit 1
+  # shellcheck disable=SC2034  # it is the variable of the one who asks
+  if [[ -n "$data" ]] || there "castle-$1"; then kind_asked=tenant
+  elif there "oauth2-proxy-$1"; then kind_asked=canary
+  else kind_asked=""; fi
 }
 # next_codename must skip a name that already owns a cert OR is queued for one.
 taken(){ has_cert "$1" || grep -qxF "$(host_of "$1")" "$DOMAINS_TXT" 2>/dev/null; }
 allocated(){ local cn; for cn in $(pool_codenames); do taken "$cn" && echo "$cn"; done; }
-add_domain(){ mkdir -p "$RUN"; touch "$DOMAINS_TXT"; grep -qxF "$1" "$DOMAINS_TXT" || echo "$1" >> "$DOMAINS_TXT"; }
+# The list dehydrated issues for takes a codename's host and nothing else: a
+# line that is no host of the pool would fail every run from then on.
+add_domain(){ # <codename>
+  [[ "$1" =~ ^[a-z][a-z0-9-]{1,30}$ ]] || die "invalid codename '$1'"
+  local host; host="$(host_of "$1")"
+  mkdir -p "$RUN"; touch "$DOMAINS_TXT"; grep -qxF "$host" "$DOMAINS_TXT" || echo "$host" >> "$DOMAINS_TXT"
+}
 
+# Asked inside a `$(...)`: the one who asks goes on only on a zero.
 next_codename(){
   local free; free="$(comm -23 <(pool_codenames | sort) <(allocated | sort))"
   [[ -n "$free" ]] || die "codename pool exhausted — add names to $(basename "$POOL")"
@@ -420,43 +442,59 @@ check_logo(){
 # substitutes ${OAP_*}/${CASTLE_*} from the environment. The DB password is hex
 # (URL-safe in DATABASE_URL); JWT stays base64 (loco decodes it).
 compose_instance(){ # <codename> <compose args...>
-  local cn="$1"; shift
-  OAP_CLIENT_SECRET="$(secret_for "$cn")" \
-  OAP_COOKIE_SECRET="$(cookie_for "$cn")" \
-  CASTLE_JWT="$(ensure_secret "$cn" jwt 48)" \
-  CASTLE_DB_PW="$(ensure_secret "$cn" db 24 hex)" \
-  CASTLE_UPSTREAM_SECRET="$(ensure_secret "$cn" upstream 32 hex)" \
+  local cn="$1" client cookie jwt db upstream; shift
+  # Compose is started with every secret or not at all.
+  client="$(secret_for "$cn")" || exit 1
+  cookie="$(cookie_for "$cn")" || exit 1
+  jwt="$(ensure_secret "$cn" jwt 48)" || exit 1
+  db="$(ensure_secret "$cn" db 24 hex)" || exit 1
+  upstream="$(ensure_secret "$cn" upstream 32 hex)" || exit 1
+  OAP_CLIENT_SECRET="$client" \
+  OAP_COOKIE_SECRET="$cookie" \
+  CASTLE_JWT="$jwt" \
+  CASTLE_DB_PW="$db" \
+  CASTLE_UPSTREAM_SECRET="$upstream" \
   CASTLE_LOGO="$(logo)" \
     $COMPOSE -p "$(proj_of "$cn")" -f "$RUN/$cn.compose.yml" "$@"
 }
 
 provision_canary(){ # <codename>
-  local cn="$1" rerr
+  local cn="$1" rerr client
   [[ "$cn" =~ ^[a-z][a-z0-9-]{1,30}$ ]] || die "invalid codename '$cn'"
   echo "canary '$cn' -> https://$(host_of "$cn")"
+  client="$(secret_for "$cn")" || exit 1
   # A canary realm: created empty (keycloak-realm.sh makes users:[]), events on.
   # Capture the realm script's output so a failure surfaces WHY (admin auth, an
   # HTTP error) instead of a bare "realm create failed". Env prefix -> inline
   # capture, since run_or_die's "$@" can't carry VAR=val assignments.
   rerr="$(KC_URL="$KC_ADMIN_URL" KC_REALM_PREFIX="$KC_REALM_PREFIX" BASE_DOMAIN="$BASE_DOMAIN" EXTERNAL_PORT="$EXTERNAL_PORT" \
-    CLIENT_SECRET="$(secret_for "$cn")" "$REALM_SH" create "$cn" 2>&1)" \
+    CLIENT_SECRET="$client" "$REALM_SH" create "$cn" 2>&1)" \
     || die "realm create failed for $cn:"$'\n'"$rerr"
   render_instance "$cn" "$TPL/canary.compose.yml"
   write_site "$cn"
   run_or_die "compose up failed for $cn" compose_instance "$cn" up -d
+  # Compose says little about what became of a container: the engine is asked.
+  wait_healthy "oauth2-proxy-$cn" running \
+    || die "oauth2-proxy-$cn does not run after up -d (see: $ENGINE logs oauth2-proxy-$cn)"
   dns_set_a "$cn"     # publish the A record (no-op unless SELF_HOSTED_DNS)
   echo "  ok (canary)"
 }
 
 # Per-codename secrets are generated once and cached, so the realm's client
 # secret and the oauth2-proxy's stay in lockstep across canary<->tenant swaps.
+# A secret is used only when it was made and is kept: one that is not kept
+# would be another one at the next run. These are asked inside a `$(...)`: the
+# one who asks goes on only on a zero.
 secret_for(){ ensure_secret "$1" client 32; }
 cookie_for(){ ensure_secret "$1" cookie 16 hex; }
 ensure_secret(){ # <codename> <name> <bytes> [hex]
   local f="$RUN/$1.$2"; [[ -s "$f" ]] && { cat "$f"; return; }
   local v; if [[ "${4:-}" == hex ]]; then v="$(openssl rand -hex "$3")"; else v="$(rand "$3")"; fi
   [[ -n "$v" ]] || die "openssl made no $2 secret for '$1'"
-  printf '%s' "$v" > "$f"; printf '%s' "$v"
+  if ! { printf '%s' "$v" > "$f.new" && mv -f "$f.new" "$f"; }; then
+    rm -f "$f.new"; die "could not keep the $2 secret of '$1' in $RUN"
+  fi
+  printf '%s' "$v"
 }
 
 # --- commands -------------------------------------------------------------
@@ -474,12 +512,13 @@ need_export(){ need age; need_keycloak; need "$ENGINE"; need tar; need flock; } 
 issue_certs(){ # [N]
   need openssl; need_issuer
   local n="${1:-10}" cn picked=()
+  [[ "$n" =~ ^[1-9][0-9]?$ ]] || die "issue-certs takes a number from 1 to 99, not '$n'"
   # The pool only. The sign-in host's certificate is Caddy's to obtain and
   # renew, over its own listeners (caddy/sites/sso.caddy).
   echo "adding $n codenames to the pool, then one batch issuance"
   for _ in $(seq 1 "$n"); do
-    cn="$(next_codename)"; picked+=("$cn")   # next_codename skips names already in the pool
-    add_domain "$(host_of "$cn")"
+    cn="$(next_codename)" || exit 1   # skips names already in the pool
+    picked+=("$cn"); add_domain "$cn"
   done
   sync_certs || die "dehydrated failed for at least one of: ${picked[*]}. The next issue-certs or renew-pool tries again"
   echo "issued for: ${picked[*]}"
@@ -490,11 +529,11 @@ issue_certs(){ # [N]
 # Idempotent — safe to re-run. Platform (Keycloak) must be up.
 provision_pool(){
   need_keycloak; need openssl; need_dns
-  local done_any=0 cn
+  local done_any=0 cn kind
   # Every codename that has a cert but isn't running yet -> stand up a canary.
   for cn in $(pool_codenames); do
     has_cert "$cn" || continue
-    [[ -n "$(kind_of "$cn")" ]] && continue      # already running (asked the engine)
+    kind_of "$cn" kind; [[ -z "$kind" ]] || continue      # already there (asked the engine)
     # A canary starts with its realm, and Keycloak takes a minute to answer
     # after the platform is started.
     [[ "$done_any" == 1 ]] || realm_sh await || die "Keycloak does not answer at $KC_ADMIN_URL: is the platform up?"
@@ -523,14 +562,21 @@ renew_pool(){
 }
 
 promote(){ # <codename>
-  local cn="${1:?promote needs a <codename>}"
-  [[ "$(kind_of "$cn")" == canary ]] || die "'$cn' is not a canary"
+  local cn="${1:?promote needs a <codename>}" kind
+  kind_of "$cn" kind; [[ "$kind" == canary ]] || die "'$cn' is not a canary"
   need openssl
   check_logo
   echo "promoting canary '$cn' -> real tenant (cert + subdomain + realm unchanged)"
   compose_instance "$cn" down >/dev/null 2>&1
   render_instance "$cn" "$TPL/tenant.compose.yml"
   run_or_die "compose up failed for $cn" compose_instance "$cn" up -d
+  # Compose says little about what became of a container: the engine is asked.
+  if ! wait_healthy "castle-$cn" health; then
+    kind_of "$cn" kind
+    [[ "$kind" == tenant ]] \
+      || die "nothing of the tenant '$cn' was started. 'castlectl provision-pool' makes it a canary again"
+    die "castle-$cn is not healthy after up -d (see: $ENGINE logs castle-$cn). '$cn' is a tenant now: 'castlectl upgrade $cn' tries again, 'castlectl demote $cn --yes --no-export' takes it back"
+  fi
   echo "  ok (tenant) — now add the client's users to realm $(realm_of "$cn")"
 }
 
@@ -540,11 +586,11 @@ promote(){ # <codename>
 # first; every step that can refuse does so before anything is destroyed, and a
 # run that stopped half-way can be repeated.
 demote(){ # <codename> --yes [--no-export]
-  local cn="${1:?demote needs a <codename>}" yes="" keep=1 arg; shift
+  local cn="${1:?demote needs a <codename>}" yes="" keep=1 arg kind; shift
   for arg in "$@"; do
     case "$arg" in --yes) yes=1 ;; --no-export) keep="" ;; *) die "demote: unknown option '$arg'" ;; esac
   done
-  [[ "$(kind_of "$cn")" == tenant ]] || die "'$cn' is not a tenant"
+  kind_of "$cn" kind; [[ "$kind" == tenant ]] || die "'$cn' is not a tenant"
   [[ -n "$yes" ]] || die "demote destroys the data, the people and the secrets of '$cn' — re-run with --yes to confirm"
   need_keycloak; need openssl; need_dns
   [[ -z "$keep" ]] || need_export
@@ -564,7 +610,7 @@ demote(){ # <codename> --yes [--no-export]
   # "Destroyed" is said when it is so. The codename answers as a canary again
   # either way, so it does not go dark; a volume that `down -v` left behind is
   # the client's data, and this ends by naming it.
-  local left; left="$(volumes_of "$cn")"
+  local left; left="$(volumes_of "$cn")" || exit 1
   [[ -z "$left" ]] || die "'$cn' is a canary again, but its data is still on this host. Remove it: $ENGINE volume rm ${left//$'\n'/ }"
 }
 
@@ -573,9 +619,9 @@ deprovision(){ # <codename>
   # Validate before $cn reaches `rm -f` below (same regex provision_canary uses):
   # an unchecked codename with a slash or glob could delete outside its own files.
   [[ "$cn" =~ ^[a-z][a-z0-9-]{1,30}$ ]] || die "invalid codename '$cn'"
-  [[ "$(kind_of "$cn")" != tenant ]] || die "'$cn' is a tenant — demote it first"
+  local kind out left=""
+  kind_of "$cn" kind; [[ "$kind" != tenant ]] || die "'$cn' is a tenant — demote it first"
   need_keycloak; need_dns
-  local out left=""
   echo "deprovisioning '$cn'"
   [[ -f "$RUN/$cn.compose.yml" ]] && compose_instance "$cn" down -v >/dev/null 2>&1
   dns_del_a "$cn"     # withdraw the A record (no-op unless SELF_HOSTED_DNS)
@@ -591,7 +637,7 @@ list(){
   # Reflect reality: a codename appears if it's running (engine) or has a cert.
   local cn state
   for cn in $(pool_codenames); do
-    state="$(kind_of "$cn")"
+    kind_of "$cn" state
     if [[ -z "$state" ]]; then has_cert "$cn" && state="cert-only" || continue; fi
     printf '%-16s %-9s %s\n' "$cn" "$state" "https://$(host_of "$cn")"
   done
@@ -756,13 +802,12 @@ status_lines(){
   SECONDS=0
   for cn in "${names[@]}"; do
     health=""; image=""; ends=""; summary=""
-    if there "castle-$cn"; then
-      kind=tenant
+    kind_of "$cn" kind
+    if [[ "$kind" == tenant ]]; then
       health="$(worst_of "$(state_of "castle-$cn")" "$(state_of "postgres-$cn")" "$(state_of "oauth2-proxy-$cn")")"
       image="$(image_of "castle-$cn")"
       if in_time; then summary="$(summary_of "$cn")" || summary=""; else unasked=$((unasked + 1)); fi
-    elif there "oauth2-proxy-$cn"; then
-      kind=canary
+    elif [[ "$kind" == canary ]]; then
       health="$(state_of "oauth2-proxy-$cn")"
     elif has_cert "$cn"; then
       kind=cert-only
@@ -802,7 +847,8 @@ status(){
 # allocate = issue one cert + provision it as a canary (platform must be up).
 allocate(){
   need_issuer; need_keycloak; need openssl; need_dns
-  local cn; cn="$(next_codename)"; add_domain "$(host_of "$cn")"
+  local cn; cn="$(next_codename)" || exit 1
+  add_domain "$cn"
   sync_certs; has_cert "$cn" || die "no certificate for '$cn': dehydrated failed"
   provision_canary "$cn"; reload_caddy
 }
@@ -833,9 +879,10 @@ EOF
 dns_sync(){
   [[ -n "$SELF_HOSTED_DNS" ]] || die "SELF_HOSTED_DNS is not set in .env"
   need nsupdate; ensure_tsig_keyfile
-  local cn n=0
+  local cn kind n=0
   for cn in $(pool_codenames); do
-    if [[ -n "$(kind_of "$cn")" ]]; then dns_set_a "$cn"; n=$((n+1)); else dns_del_a "$cn"; fi
+    kind_of "$cn" kind
+    if [[ -n "$kind" ]]; then dns_set_a "$cn"; n=$((n+1)); else dns_del_a "$cn"; fi
   done
   echo "dns synced: $n running codename(s) -> $PUBLIC_IP; dark codenames withdrawn"
 }
@@ -873,12 +920,16 @@ wait_healthy(){ # <container> <mode: health|running> [<timeout-seconds>]
 # CASTLE_IMAGE in .env, then this.
 upgrade(){ # [<codename>]  (default: every running codename)
   need_keycloak; need openssl
-  local one="${1:-}" targets=() cn
+  local one="${1:-}" targets=() cn kind
+  local -A kinds=()
   if [[ -n "$one" ]]; then
-    [[ -n "$(kind_of "$one")" ]] || die "'$one' is not running"
-    targets=("$one")
+    kind_of "$one" kind; [[ -n "$kind" ]] || die "'$one' is not running"
+    targets=("$one"); kinds[$one]="$kind"
   else
-    for cn in $(pool_codenames); do [[ -n "$(kind_of "$cn")" ]] && targets+=("$cn"); done
+    for cn in $(pool_codenames); do
+      kind_of "$cn" kind; [[ -n "$kind" ]] || continue
+      targets+=("$cn"); kinds[$cn]="$kind"
+    done
   fi
   [[ ${#targets[@]} -gt 0 ]] || { echo "nothing running to upgrade"; return 0; }
   echo "upgrading ${#targets[@]} instance(s): ${targets[*]}"
@@ -891,7 +942,7 @@ upgrade(){ # [<codename>]  (default: every running codename)
   # stale image is exactly how a moved :main looks "deployed" while the old
   # container keeps running.
   local app_img="" has_tenant=0
-  for cn in "${targets[@]}"; do [[ "$(kind_of "$cn")" == tenant ]] && { has_tenant=1; break; }; done
+  for cn in "${targets[@]}"; do [[ "${kinds[$cn]}" == tenant ]] && { has_tenant=1; break; }; done
   if (( has_tenant )); then
     check_logo
     run_or_die "pull failed for $CASTLE_IMAGE" "$ENGINE" pull "$CASTLE_IMAGE"
@@ -914,9 +965,9 @@ upgrade(){ # [<codename>]  (default: every running codename)
   # One bad instance must NOT abort the fleet or skip reload_caddy: collect the
   # failures, keep going, then summarize and exit nonzero at the end if any failed.
   local -a fails=()
-  local kind target hc out before
+  local target hc out before
   for cn in "${targets[@]}"; do
-    kind="$(kind_of "$cn")"
+    kind="${kinds[$cn]}"
     if [[ "$kind" == tenant ]]; then
       render_instance "$cn" "$TPL/tenant.compose.yml" "$app_img"; target="castle-$cn"; hc=health
       before="$(running_ref "$target")"
@@ -999,9 +1050,9 @@ backup(){
   # (`2>&1 >file`: dump/tarball go to the file, only stderr is captured for the
   # cause.)
   local -a bfails=()
-  local tcount=0 derr uerr
+  local tcount=0 derr uerr kind
   for cn in $(pool_codenames); do
-    [[ "$(kind_of "$cn")" == tenant ]] || continue
+    kind_of "$cn" kind; [[ "$kind" == tenant ]] || continue
     tcount=$((tcount + 1))
     mkdir -p "$work/tenants/$cn"
     if ! derr="$($ENGINE exec "postgres-$cn" pg_dump --clean --if-exists -U castle -d castle 2>&1 > "$work/tenants/$cn/db.sql")"; then
@@ -1119,8 +1170,8 @@ restore(){ # <backup-file> [--yes]
 realm_sh(){ KC_URL="$KC_ADMIN_URL" KC_REALM_PREFIX="$KC_REALM_PREFIX" "$REALM_SH" "$@"; }
 
 export_tenant(){ # <codename>
-  local cn="${1:?export needs a <codename>}" ts work out err
-  [[ "$(kind_of "$cn")" == tenant ]] || die "'$cn' is not a tenant"
+  local cn="${1:?export needs a <codename>}" ts work out err kind
+  kind_of "$cn" kind; [[ "$kind" == tenant ]] || die "'$cn' is not a tenant"
   [[ -n "$BACKUP_AGE_RECIPIENT" ]] || die "set BACKUP_AGE_RECIPIENT (age public key) in .env — refusing to write an unencrypted export"
   need_export
   bundle_lock
@@ -1147,10 +1198,10 @@ castle_task(){ # <codename> [<task> [args...]]
 }
 
 import_tenant(){ # <tenant-bundle> <codename>
-  local file="${1:-}" cn="${2:-}" work err tasks
+  local file="${1:-}" cn="${2:-}" work err tasks kind
   [[ -n "$file" && -f "$file" && -n "$cn" ]] || die "usage: castlectl import <tenant-bundle> <codename>"
   [[ -n "$BACKUP_AGE_IDENTITY" ]] || die "set BACKUP_AGE_IDENTITY (age identity file) to decrypt"
-  [[ "$(kind_of "$cn")" == canary ]] || die "'$cn' is not a canary — a tenant bundle goes into a codename that is not in use"
+  kind_of "$cn" kind; [[ "$kind" == canary ]] || die "'$cn' is not a canary — a tenant bundle goes into a codename that is not in use"
   need age; need_keycloak; need openssl; need "$ENGINE"; need tar
   workdir work
   age -d -i "$BACKUP_AGE_IDENTITY" < "$file" | ( cd "$work" && tar xf - ) || die "decrypt/extract failed"
@@ -1185,8 +1236,8 @@ import_tenant(){ # <tenant-bundle> <codename>
 }
 
 users(){ # <codename>
-  local cn="${1:?users needs a <codename>}"
-  [[ -n "$(kind_of "$cn")" ]] || die "'$cn' is not running"
+  local cn="${1:?users needs a <codename>}" kind
+  kind_of "$cn" kind; [[ -n "$kind" ]] || die "'$cn' is not running"
   need_keycloak
   realm_sh people "$cn" | jq -r '
     ["EMAIL", "NAME", "ROLE", "ENABLED"],

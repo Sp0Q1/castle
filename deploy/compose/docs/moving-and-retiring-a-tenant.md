@@ -32,7 +32,8 @@ the same certificate and name. Nobody's session survives it.
 If the export or Keycloak fails, nothing is destroyed and the tenant keeps
 running. `--no-export` skips the bundle, for a tenant whose data nobody needs.
 `deprovision` refuses a tenant, so this is the one command that destroys a
-client's data.
+client's data. A codename is a tenant for as long as its data is on the host,
+whether or not its castle runs.
 
 ## Moving a tenant to another codename
 

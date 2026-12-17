@@ -207,6 +207,15 @@ the renewal timer (above), and enable start on boot (`docs/host-setup.md`).
 | renew the pool's certificates, all together | `./castlectl renew-pool`, which the renewal timer runs every week (*The certificate strategy*, above) |
 | put the DNS zone back in line with what runs | `./castlectl dns-sync` (`docs/self-hosted-dns.md`) |
 
+**What a codename is.** `castlectl` asks the engine and keeps no list of its
+own. A codename with a castle, or with a database or uploads on the host, is a
+tenant; one with only its proxy is a canary. A tenant whose castle is gone is
+still a tenant: `list` and `status` show it, `backup` takes it or names it as
+failed, `upgrade` brings it back, and neither `provision-pool` nor
+`deprovision` touches it. When the engine does not answer, a command stops
+and has changed nothing. `promote` and `provision-pool` end with a failure
+when what they started does not run.
+
 **People and roles.** Accounts live in the codename's Keycloak realm, and the
 group an account is in gives its role. A manager then puts people on projects
 in the portal. Adding and removing people, sessions and what ends them are in
