@@ -129,7 +129,7 @@ class Fetching(Kept):
     def test_a_server_that_does_not_finish_is_not_waited_for(self):
         self.addCleanup(setattr, bundles, "BUNDLE_SECONDS", bundles.BUNDLE_SECONDS)
         bundles.BUNDLE_SECONDS = 1
-        stub(self, f"{HEADER}; exec sleep 30")
+        stub(self, f"{HEADER}; exec sleep infinity")  # it never ends: that the test goes on is the proof
         self.refused("in time")
 
     def test_a_server_with_no_bundle_or_no_way_in_says_which(self):
@@ -303,7 +303,7 @@ class Running(unittest.TestCase):
                 on_path.mkdir()
                 waiting = self.here / f"waiting-{number}"
                 ssh = on_path / "ssh"
-                ssh.write_text(f"#!/bin/sh\n{HEADER}\necho $$ > {waiting}\nexec sleep 600\n", encoding="utf-8")
+                ssh.write_text(f"#!/bin/sh\n{HEADER}\necho $$ > {waiting}\nexec sleep infinity\n", encoding="utf-8")
                 ssh.chmod(0o755)
                 run = subprocess.Popen(
                     [sys.executable, str(HERE / "bundles.py"), "--config", self.configuration(self.example)],
