@@ -1,8 +1,21 @@
 import MDEditor from "@uiw/react-md-editor";
-import { useEffect, useState } from "react";
-import rehypeSanitize from "rehype-sanitize";
+import {
+  Component,
+  type ComponentProps,
+  memo,
+  type ReactNode,
+  useEffect,
+  useState,
+} from "react";
+import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import { api } from "../api/client";
+import { onlyLineMarks } from "./lineMarks";
 import { Mermaid } from "./Mermaid";
+
+/** A list of plugins as the preview takes one. */
+type Plugins = NonNullable<
+  ComponentProps<typeof MDEditor.Markdown>["rehypePlugins"]
+>;
 
 // The preview pipeline enables rehype-raw (raw HTML in markdown becomes real
 // elements), and findings/comments are untrusted user content — in a tool whose
@@ -11,7 +24,46 @@ import { Mermaid } from "./Mermaid";
 // javascript: URLs. It is appended before rehype-prism-plus, so syntax
 // highlighting still applies, and the default schema keeps `language-*` class
 // names, so ```mermaid detection below still works.
-export const safeRehypePlugins = [rehypeSanitize];
+//
+// The list is the default one without `<picture>` and `<source>`: a source's
+// address is one the browser asks for on the text's say-so, whatever image
+// stands beside it. An image here is an upload, shown by `UploadImage`.
+const elements = {
+  ...defaultSchema,
+  tagNames: (defaultSchema.tagNames ?? []).filter(
+    (tag) => tag !== "picture" && tag !== "source",
+  ),
+};
+export const safeRehypePlugins: Plugins = [[rehypeSanitize, elements]];
+
+export const safeRemarkPlugins: Plugins = [onlyLineMarks];
+
+/**
+ * One text that cannot be shown takes only itself off the page: what stands
+ * around it, the rest of the finding and the other comments, stays. Without
+ * `otherwise` a line says so in the text's place.
+ */
+export class Shown extends Component<
+  { children: ReactNode; otherwise?: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) {
+      return this.props.children;
+    }
+    return (
+      this.props.otherwise ?? (
+        <p className="md-text-error">This text could not be shown.</p>
+      )
+    );
+  }
+}
 
 // Recursively reconstruct the raw source text of a code block from its hast
 // node — needed because syntax highlighting turns `children` into token spans.
@@ -113,15 +165,21 @@ export const markdownComponents = {
   },
 };
 
-/** Renders markdown (GFM + mermaid) for the read views. */
-export function Markdown({ source }: { source: string }) {
+/**
+ * Renders markdown (GFM + mermaid) for the read views. A text is read again
+ * only when it has changed, and a changed text gets a new try at being shown.
+ */
+export const Markdown = memo(function Markdown({ source }: { source: string }) {
   return (
     <div data-color-mode="dark" className="md-render">
-      <MDEditor.Markdown
-        source={source || "_(empty)_"}
-        components={markdownComponents}
-        rehypePlugins={safeRehypePlugins}
-      />
+      <Shown key={source}>
+        <MDEditor.Markdown
+          source={source || "_(empty)_"}
+          components={markdownComponents}
+          rehypePlugins={safeRehypePlugins}
+          remarkPlugins={safeRemarkPlugins}
+        />
+      </Shown>
     </div>
   );
-}
+});
