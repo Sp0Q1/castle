@@ -490,7 +490,7 @@ class Gathering(unittest.TestCase):
             f"BASE_DOMAIN={BASE}\nKC_HOST={SIGN_IN}\nKC_PUBLIC_URL=https://{SIGN_IN}\nCASTLE_IMAGE=registry.example.test/castle:main\n"
         )
         self.engine = self.here / "engine"
-        for part in ("bin", "backups", "engine/containers", "engine/services", "engine/summary", "engine/slow", "engine/tls", "engine/silent"):
+        for part in ("bin", "backups", "engine/containers", "engine/services", "engine/summary", "engine/slow", "engine/tls"):
             (self.here / part).mkdir(parents=True)
         for name, script in (("podman", ENGINE), ("systemctl", SYSTEMCTL), ("df", DF), ("openssl", OPENSSL.replace("{openssl}", shutil.which("openssl")))):
             (self.here / "bin" / name).write_text(script)
@@ -594,6 +594,7 @@ class Gathering(unittest.TestCase):
         self.assertEqual(set((self.engine / "input").read_text().split()), {"/dev/null"})
 
     def test_an_engine_that_does_not_answer_gives_no_status(self):
+        (self.engine / "silent").mkdir()
         for silent, says in (
             ("down", "the engine did not list its volumes"),
             ("silent/volumes", "the engine did not list its volumes"),
