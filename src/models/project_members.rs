@@ -130,20 +130,6 @@ impl Model {
         Ok(member)
     }
 
-    /// Whether `user_id` is a member of `project_id`.
-    ///
-    /// # Errors
-    /// When the query fails.
-    pub async fn is_member(
-        db: &DatabaseConnection,
-        project_id: i64,
-        user_id: i64,
-    ) -> ModelResult<bool> {
-        Ok(Self::find_membership(db, project_id, user_id)
-            .await?
-            .is_some())
-    }
-
     /// Lists every membership row for a project, each with the user it names.
     ///
     /// # Errors

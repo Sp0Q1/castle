@@ -18,6 +18,7 @@
 //!   from a reviewer reading the report.
 
 use loco_rs::prelude::*;
+use validator::ValidateEmail;
 
 /// One-line fields (finding title, project name).
 pub const MAX_TITLE: usize = 300;
@@ -61,6 +62,18 @@ pub fn text(field: &str, value: &str, max: usize) -> Result<()> {
     Ok(())
 }
 
+/// An address as an account carries it: one address, of at most [`MAX_EMAIL`]
+/// bytes, in lower case. `None` for anything else.
+///
+/// Who a request comes from and whom a manager puts on a project are both
+/// asked here, so that the address one of them stores is the address the other
+/// looks for.
+#[must_use]
+pub fn address(value: &str) -> Option<String> {
+    let address = value.to_lowercase();
+    (address.len() <= MAX_EMAIL && address.validate_email()).then_some(address)
+}
+
 /// Validates a field that must also carry content — whitespace only is rejected.
 pub fn required_text(field: &str, value: &str, max: usize) -> Result<()> {
     if value.trim().is_empty() {
@@ -99,6 +112,27 @@ mod tests {
         // rewrite report content.
         let payload = r#""><script>alert(document.cookie)</script>"#;
         assert!(required_text("description", payload, MAX_SECTION).is_ok());
+    }
+
+    #[test]
+    fn an_address_is_one_address_in_lower_case() {
+        assert_eq!(
+            address("Someone@Example.COM").as_deref(),
+            Some("someone@example.com")
+        );
+        for not_one in [
+            "",
+            "someone",
+            "@example.com",
+            "a b@example.com",
+            " someone@example.com",
+            "someone@example.com\r\nbcc: other@example.com",
+            "someone@example.com.",
+        ] {
+            assert_eq!(address(not_one), None, "{not_one:?}");
+        }
+        let long = format!("{}@example.com", "a".repeat(MAX_EMAIL));
+        assert_eq!(address(&long), None, "longer than an address may be");
     }
 
     #[test]
