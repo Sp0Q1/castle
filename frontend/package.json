@@ -11,7 +11,7 @@
     "preview": "rsbuild preview"
   },
   "dependencies": {
-    "@uiw/react-md-editor": "^4.2.6",
+    "@uiw/react-md-editor": "^4.2.7",
     "mermaid": "^12.4.1",
     "react": "^19",
     "react-dom": "^19",
