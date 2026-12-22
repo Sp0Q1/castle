@@ -114,6 +114,7 @@ castlectl                 certificates, pool, promote/demote, upgrade, backup/re
 summary.jq                what a tenant's castle may say about itself, for `castlectl status`
 status.jq                 the document `castlectl status` prints, made from what it gathers
 keycloak-realm.sh         a codename's Keycloak realm, its people, castlectl's own account
+reader-account.sh         an account that can print one file over ssh: the status, or the newest backup
 codenames.txt             the names every tenant and decoy is drawn from
 branding/                 a file named `logo` here replaces the built-in brand (git-ignored)
 dehydrated/               ACME client config and the DNS-01 hook
@@ -204,6 +205,7 @@ the renewal timer (above), and enable start on boot (`docs/host-setup.md`).
 | add one more codename to the pool | `./castlectl allocate` |
 | roll out a new castle image, proxy version or vhost template | `./castlectl upgrade` (`docs/backup-and-upgrade.md`) |
 | back up, restore | `./castlectl backup`, `./castlectl restore <file> --yes` (`docs/backup-and-upgrade.md`) |
+| let a machine of yours read the status, or fetch the newest backup, with a key that is good for nothing else here | `./reader-account.sh <account> <file>` (`docs/status.md`, `docs/backup-and-upgrade.md`) |
 | renew the pool's certificates, all together | `./castlectl renew-pool`, which the renewal timer runs every week (*The certificate strategy*, above) |
 | put the DNS zone back in line with what runs | `./castlectl dns-sync` (`docs/self-hosted-dns.md`) |
 
