@@ -116,6 +116,23 @@ class Fetching(Kept):
                 self.sends(content)
                 self.refused("not a bundle")
 
+    def test_what_is_not_a_bundle_is_not_read_further(self):
+        # Neither ever ends: that the test goes on says it was stopped at its first bytes that do not fit.
+        for start in ("printf x", f"printf '{bundles.AGE.decode()[:-1]}x'"):
+            with self.subTest(start):
+                stub(self, f"{start}; exec sleep infinity")
+                self.refused("not a bundle")
+
+    def test_a_bundle_that_comes_a_byte_at_a_time_is_a_bundle(self):
+        read = os.read
+        with unittest.mock.patch.object(bundles.os, "read", lambda stream, _: read(stream, 1)):
+            self.sends(bundles.AGE + b"one")
+            name, size = bundles.fetch(self.server, AT)
+            self.sends(bundles.AGE[:-1] + b"x")
+            self.refused("not a bundle", AT + DAY)
+        self.assertEqual((self.kept / name).read_bytes(), bundles.AGE + b"one")
+        self.assertEqual(size, len(bundles.AGE) + 3)
+
     def test_more_than_a_bundle_may_be_is_not_read_to_the_end(self):
         self.addCleanup(setattr, bundles, "BUNDLE_BYTES", bundles.BUNDLE_BYTES)
         bundles.BUNDLE_BYTES = 100_000
