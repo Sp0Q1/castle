@@ -10,17 +10,39 @@
 		-Server
 		-Via
 	}
-	# To the world this host is for signing in: the pool's realms and Keycloak's
-	# static files. The rest of Keycloak (the master realm, the admin console,
-	# the admin API) answers only a request that starts on this server, which
-	# is how castlectl asks, and how an administrator's browser arrives through
-	# an SSH tunnel. Anyone else gets 404 for it.
+	# To the world this host is for signing in, and three kinds of address are
+	# all that takes: the page a portal sends its visitor to, the steps from
+	# there, and the files the pages are drawn with. A portal's proxy asks
+	# Keycloak for the rest (tokens, keys, the end of a session) on the
+	# server's own network, never here.
+	#
+	# The steps are three, by name: the forms (authenticate), what a person
+	# still has to do, such as choosing a password or setting up an
+	# authenticator (required-action), and starting over (restart). Keycloak
+	# has more of them, for what these realms do not use: registering, a
+	# forgotten password, consent, another provider's sign-in, links in mails.
+	# A realm that comes to use one of those needs its step named here.
+	#
+	# Each is taken in its plain form only, as a browser writes it, and is held
+	# against the address exactly as it arrived: one that would have to be
+	# decoded or tidied before it reads like these is not passed on, so what
+	# Caddy lets through and what Keycloak then reads are the same text.
+	#
+	# Everything else of Keycloak (a realm's other addresses and its account
+	# pages, the master realm, the admin console, the admin API) answers only
+	# a request that starts on this server, which is how castlectl asks, and
+	# how an administrator's browser arrives through an SSH tunnel. Anyone
+	# else gets 404 for it.
 	@signin {
-		path /realms/{$SSO_REALM_PREFIX:castle-}* /resources/* /robots.txt
-		not path /realms/master /realms/master/*
+		expression `{http.request.orig_uri}.matches("^/realms/{$SSO_REALM_PREFIX:castle-}[a-z0-9-]+/(protocol/openid-connect/auth|login-actions/(authenticate|required-action|restart))([?].*)?$")`
+		not path /realms/master/*
 	}
+	@pages expression `{http.request.orig_uri}.matches("^/resources(/[A-Za-z0-9_@+~-][A-Za-z0-9._@+~-]*)+([?].*)?$")`
 	@here remote_ip {$SSO_ADMIN_FROM:private_ranges}
 	handle @signin {
+		reverse_proxy keycloak:8080
+	}
+	handle @pages {
 		reverse_proxy keycloak:8080
 	}
 	handle @here {
