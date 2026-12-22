@@ -3,11 +3,12 @@
 ## Reaching the admin console
 
 To the world the sign-in host serves signing in and nothing else of Keycloak:
-the sign-in page of a codename's realm, the steps that page posts to, and the
-files it is drawn with. The master realm, the admin console, the admin API and
-every other address of a realm answer only a request that starts on the server
-itself (`caddy/sites/sso.caddy`); from anywhere else they are 404. `castlectl` asks that way by itself. A browser's requests start
-on the server when they go through an SSH tunnel.
+the sign-in page of a codename's realm, the three steps that signing in takes
+from there, and the files the pages are drawn with. The master realm, the
+admin console, the admin API and every other address of a realm answer only a
+request that starts on the server itself (`caddy/sites/sso.caddy`); from
+anywhere else they are 404. `castlectl` asks that way by itself. A browser's
+requests start on the server when they go through an SSH tunnel.
 
 Through the tunnel the server asks itself by its public name, so its own
 public address has to count as the server's. Once, in `.env`:
