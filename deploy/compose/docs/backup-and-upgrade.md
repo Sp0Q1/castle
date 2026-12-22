@@ -64,8 +64,10 @@ Two things an upgrade does **not** paper over:
   old major's data dir ("database files are incompatible"), so it needs a
   dump/restore (or `pg_upgrade`) for keycloak-db and every tenant DB. Minor (18.x)
   bumps are free. The pins are on **18**; treat the *next* major as a deliberate
-  migration — see **Migrating a Postgres major** below. Dependabot surfaces a pg
-  major as a PR: that's your cue to plan the migration, not to blind-merge it.
+  migration — see **Migrating a Postgres major** below. Dependabot does not
+  offer a new major (`.github/dependabot.yml`): the pins in both compose files
+  and the database the tests run on are moved by hand, together, and CI
+  refuses a change that moves only some of them.
 - **Keycloak major upgrades** (e.g. 26 → 27): bump the image, but read the release
   notes first — Keycloak migrates its own schema, but majors can change config.
 
