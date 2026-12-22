@@ -550,12 +550,12 @@ class Gathering(unittest.TestCase):
         self.assertEqual((said["host"]["disk_used_percent"], said["host"]["failed_units"]), (41, 0))
         self.assertEqual((said["host"]["renewal_timer"], said["host"]["backup_timer"]), (True, True))
 
-
     def test_a_tenant_made_from_a_tag_is_named_by_the_digest_its_image_was_listed_by(self):
         (self.engine / "tagged" / "castle-amber").write_text("4526" + "7ed8e8fa" + "0" * 52 + "\n")
         code, said, beside = self.status()
         self.assertEqual((code, beside), (0, ""))
         self.assertEqual(said["instances"][0]["image"], "45267ed8e8fa")
+
     def test_by_a_link_or_found_on_the_path_it_is_the_same_server(self):
         elsewhere = tempfile.TemporaryDirectory()
         self.addCleanup(elsewhere.cleanup)
