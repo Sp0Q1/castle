@@ -155,7 +155,7 @@ server has none to give yet`), and these:
 | The reason | It means |
 |------------|----------|
 | `an answer that is too large` | more than eight gigabytes came. It was not read further |
-| `something that is not a bundle` | what came does not begin as an age file does |
+| `something that is not a bundle` | what came does not begin as an age file does. It was not read further |
 | `there is no key at`, `there is no directory at` | what the table names is not there |
 | `the key ... is open to others`, `the directory ... is not this user's alone to write to` | `chmod 600` the key, `chmod 700` the directory |
 | `another run is fetching into the same directory` | the timer's run and one by hand at the same time: the second gives up, and the next run fetches |

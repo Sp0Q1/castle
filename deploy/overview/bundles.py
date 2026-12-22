@@ -81,13 +81,13 @@ def alone(directory):
         os.close(lock)
 
 
-def receive(argv, out, most, seconds):
+def receive(argv, out, begins, most, seconds):
     """Runs a program, not through a shell, and writes what it prints to `out`
     as it comes: its exit status, how many bytes that was and their sha256.
-    Stops it when it prints more than `most` bytes or takes longer than
-    `seconds`."""
+    Stops it as soon as what it prints does not begin with `begins`, and when
+    it prints more than `most` bytes or takes longer than `seconds`."""
     deadline = time.monotonic() + seconds
-    size, digest = 0, hashlib.sha256()
+    start, size, digest = b"", 0, hashlib.sha256()
     with subprocess.Popen(
         argv,
         stdin=subprocess.DEVNULL,
@@ -107,6 +107,9 @@ def receive(argv, out, most, seconds):
                 chunk = os.read(process.stdout.fileno(), 1 << 20)
                 if not chunk:
                     break
+                start += chunk[: len(begins) - len(start)]
+                if not begins.startswith(start):
+                    raise overview.NoAnswer("something that is not a bundle")
                 size += len(chunk)
                 if size > most:
                     raise overview.NoAnswer("an answer that is too large")
@@ -128,18 +131,17 @@ def fetch(server, now):
     with tempfile.NamedTemporaryFile(prefix="bundles-ssh-") as said:
         handle, half = tempfile.mkstemp(dir=directory, prefix=HALF)
         try:
-            with os.fdopen(handle, "w+b") as out:
+            with os.fdopen(handle, "wb") as out:
                 command = overview.ssh(server, wanted["user"], wanted["key"], said.name)
-                exit_status, size, sha256 = receive(command, out, BUNDLE_BYTES, BUNDLE_SECONDS)
+                exit_status, size, sha256 = receive(command, out, AGE, BUNDLE_BYTES, BUNDLE_SECONDS)
                 if 0 < exit_status < 255:
                     raise overview.NoAnswer("the server has none to give yet, or could not read it")
                 if exit_status != 0:
                     raise overview.gave_up(server, wanted["user"], said.name)
+                if size < len(AGE):  # it began as one, and ended before it was one
+                    raise overview.NoAnswer("something that is not a bundle")
                 out.flush()
                 os.fsync(out.fileno())
-                out.seek(0)
-                if out.read(len(AGE)) != AGE:
-                    raise overview.NoAnswer("something that is not a bundle")
             have = kept(directory)
             if any(start == sha256[:16] for _, _, start in have):
                 return None, size
