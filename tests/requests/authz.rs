@@ -101,6 +101,12 @@ pub(super) fn fresh_db() {
     if std::env::var("DATABASE_URL").is_ok_and(|url| !url.starts_with("sqlite:")) {
         return;
     }
+    // A run that was told it is on Postgres does not go on with SQLite because
+    // a test before this one took the address away: it stops here and says so.
+    assert!(
+        !on_postgres_by_order(),
+        "{ENGINE} says this run is on Postgres, and DATABASE_URL no longer names one"
+    );
 
     static COUNTER: AtomicU32 = AtomicU32::new(0);
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -119,6 +125,48 @@ pub(super) fn fresh_db() {
         "DATABASE_URL",
         format!("sqlite://{}?mode=rwc", path.display()),
     );
+}
+
+/// The variable by which whoever starts the suite says which database it is to
+/// run on. CI sets it to `postgres` next to `DATABASE_URL`; without it the
+/// suite takes what it finds.
+pub(super) const ENGINE: &str = "CASTLE_TESTS_ON";
+
+/// Whether the run was told to be on Postgres.
+pub(super) fn on_postgres_by_order() -> bool {
+    std::env::var(ENGINE).is_ok_and(|engine| engine == "postgres")
+}
+
+/// Variables of the environment as a test needs them, for as long as this
+/// lives. Dropped, each is as it was before: set to what it held, or not set.
+/// The environment is the whole process's, and the tests after this one read
+/// it too.
+pub(super) struct Env(Vec<(String, Option<String>)>);
+
+impl Env {
+    pub(super) fn set(vars: &[(&str, &str)]) -> Self {
+        Self(
+            vars.iter()
+                .map(|(name, value)| {
+                    let before = std::env::var(name).ok();
+                    std::env::set_var(name, value);
+                    ((*name).to_string(), before)
+                })
+                .collect(),
+        )
+    }
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        // The other way round, so that a name set twice ends as it began.
+        for (name, before) in self.0.drain(..).rev() {
+            match before {
+                Some(value) => std::env::set_var(&name, value),
+                None => std::env::remove_var(&name),
+            }
+        }
+    }
 }
 
 /// One manager (project owner), one staff member, one client, and one user with
@@ -783,21 +831,19 @@ async fn set_status(
 pub(super) const PROXY_SECRET: &str = "shared-between-the-proxy-and-castle";
 
 /// Boots the next app in proxy mode, the way production runs. Dropped, later
-/// boots are back in jwt mode even if the test panicked.
-pub(super) struct ProxyMode;
+/// boots are in the mode they were in before, even if the test panicked.
+pub(super) struct ProxyMode {
+    _restores: Env,
+}
 
 impl ProxyMode {
     pub(super) fn on() -> Self {
-        std::env::set_var("CASTLE_AUTH_MODE", "proxy");
-        std::env::set_var("CASTLE_PROXY_SECRET", PROXY_SECRET);
-        Self
-    }
-}
-
-impl Drop for ProxyMode {
-    fn drop(&mut self) {
-        std::env::remove_var("CASTLE_AUTH_MODE");
-        std::env::remove_var("CASTLE_PROXY_SECRET");
+        Self {
+            _restores: Env::set(&[
+                ("CASTLE_AUTH_MODE", "proxy"),
+                ("CASTLE_PROXY_SECRET", PROXY_SECRET),
+            ]),
+        }
     }
 }
 
@@ -1007,7 +1053,7 @@ async fn management_changes_and_removes_memberships() {
 async fn identity_headers_count_only_with_the_proxy_secret() {
     fresh_db();
     let _proxy = ProxyMode::on();
-    request::<App, _, _>(|request, _ctx| async move {
+    request::<App, _, _>(|request, ctx| async move {
         let as_manager = || {
             request
                 .get("/api/projects")
@@ -1038,23 +1084,14 @@ async fn identity_headers_count_only_with_the_proxy_secret() {
             .await;
         assert_eq!(twice.status_code(), 401, "two Authorization headers");
 
+        // Nobody who was refused left an account behind.
+        let accounts = users::Entity::find().count(&ctx.db).await.expect("count");
+        assert_eq!(accounts, 0, "an account was made for a refused request");
+
         let through = as_manager().add_header(right.0, &right.1).await;
         assert_eq!(through.status_code(), 200, "through the proxy");
-
-        // Nobody who was refused left an account behind.
-        let (h, v) = (right.0, right.1.clone());
-        let current: serde_json::Value = request
-            .get("/api/auth/current")
-            .add_header(h, &v)
-            .add_header("x-forwarded-user", id_of("intruder@example.com"))
-            .add_header("x-forwarded-email", "intruder@example.com")
-            .add_header("x-forwarded-groups", "castle-managers")
-            .await
-            .json();
-        assert_eq!(
-            current["id"], 1,
-            "the first account is the one that came through"
-        );
+        let accounts = users::Entity::find().count(&ctx.db).await.expect("count");
+        assert_eq!(accounts, 1, "the one who came through has an account");
     })
     .await;
 }
@@ -1066,7 +1103,7 @@ async fn identity_headers_count_only_with_the_proxy_secret() {
 async fn the_identity_headers_are_read_strictly() {
     fresh_db();
     let _proxy = ProxyMode::on();
-    request::<App, _, _>(|request, _ctx| async move {
+    request::<App, _, _>(|request, ctx| async move {
         let proxy = from_proxy(PROXY_SECRET);
         let ask = || {
             request
@@ -1143,10 +1180,11 @@ async fn the_identity_headers_are_read_strictly() {
             )
         };
         // The first account is made here: nothing above made one.
-        assert_eq!(
-            role_with("castle-clients").await,
-            (1.into(), "client".into())
-        );
+        let accounts = users::Entity::find().count(&ctx.db).await.expect("count");
+        assert_eq!(accounts, 0, "an account was made for a refused request");
+        assert_eq!(role_with("castle-clients").await.1, "client");
+        let accounts = users::Entity::find().count(&ctx.db).await.expect("count");
+        assert_eq!(accounts, 1, "the first to be let in has an account");
         assert_eq!(
             role_with("castle-clients, castle-managers").await.1,
             "client",

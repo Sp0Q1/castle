@@ -131,6 +131,10 @@ jobs:
           # of on a promote. The suite's auto_migrate + dangerously_recreate build
           # the schema on this DB. Local `cargo test` still defaults to SQLite.
           DATABASE_URL: postgres://castle:castle@localhost:5432/castle_test
+          # The suite's own check of the line above: with this set, a test
+          # that finds anything but a Postgres address fails, so no part of
+          # the run can go on with SQLite and pass.
+          CASTLE_TESTS_ON: postgres
         run: cargo test --locked --all-features
 
   frontend:
