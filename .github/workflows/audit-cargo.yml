@@ -1,0 +1,52 @@
+name: Audit (cargo)
+
+# `cargo audit` holds Cargo.lock against the RustSec advisory database.
+#
+# Its answer depends on the lock file and on the advisories known that day, so
+# it runs where one of the two can have changed:
+#   * on a pull request that touches what it reads. A change that leaves the
+#     dependencies alone cannot change the answer, and is not marked for an
+#     advisory that main already has; a change to the dependencies has to
+#     leave them without one;
+#   * on main, at every push and once a week: a new advisory lands against
+#     unchanged code, and nothing else would notice. A run on main that fails
+#     opens an issue (alarm.yml).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - Cargo.lock
+      - Cargo.toml
+      - migration/Cargo.toml
+      - .cargo/audit.toml
+      - .github/workflows/audit-cargo.yml
+  schedule:
+    - cron: "27 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-cargo-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-deps:
+    name: Dependencies (cargo audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      # Prebuilt binary — `cargo install cargo-audit` would rebuild it every run.
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-audit
+      - name: Audit against the RustSec advisory DB
+        run: cargo audit --deny warnings
