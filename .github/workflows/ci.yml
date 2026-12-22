@@ -110,12 +110,12 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{ steps.rust.outputs.version }}
           components: rustfmt, clippy
 
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Format
         run: cargo fmt --all --check
@@ -197,6 +197,6 @@ jobs:
       # Catches the classic mistakes in these files themselves: bad `runs-on`,
       # untrusted `${{ github.event.* }}` interpolation into `run:`, typo'd
       # contexts.
-      - uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2
+      - uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0
         with:
           shellcheck: true
