@@ -56,7 +56,9 @@ updates:
   # Actions are the supply chain of the pipeline itself: a compromised action
   # runs with the workflow's token, which is why every `uses:` is pinned to a
   # full commit SHA. Dependabot understands SHA pins and rewrites both the SHA
-  # and its trailing version comment — pinning does not mean going stale.
+  # and its trailing version comment — pinning does not mean going stale. The
+  # commit is one that a release's tag names: from any other commit Dependabot
+  # goes on to whatever is newest on the action's default branch.
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
